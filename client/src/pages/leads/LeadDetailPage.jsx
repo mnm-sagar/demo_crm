@@ -1,0 +1,214 @@
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { leadsApi } from '../../api/leads';
+import { usersApi } from '../../api/users';
+import ErrorBanner from '../../components/ErrorBanner';
+import Spinner from '../../components/Spinner';
+import { formatDateTime } from '../../utils/format';
+import { LEAD_STATUS } from '../../utils/constants';
+import { useAuth } from '../../hooks/useAuth';
+
+const EDITABLE_FIELDS = ['name', 'email', 'phone', 'company', 'source', 'notes'];
+
+export default function LeadDetailPage() {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [lead, setLead] = useState(null);
+  const [form, setForm] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const [users, setUsers] = useState(null); // null = not loaded / no permission
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(null);
+  const [statusError, setStatusError] = useState(null);
+  const [assignError, setAssignError] = useState(null);
+  const [deleteError, setDeleteError] = useState(null);
+
+  function load() {
+    setLoading(true);
+    setError(null);
+    leadsApi
+      .get(id)
+      .then((data) => {
+        setLead(data.lead);
+        setForm(pickEditable(data.lead));
+      })
+      .catch((err) => setError(err))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(load, [id]);
+
+  useEffect(() => {
+    usersApi
+      .list({ limit: 100 })
+      .then((data) => setUsers(data.users))
+      .catch(() => setUsers(null));
+  }, []);
+
+  function pickEditable(l) {
+    const out = {};
+    for (const key of EDITABLE_FIELDS) out[key] = l[key] || '';
+    return out;
+  }
+
+  function handleChange(e) {
+    setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
+  }
+
+  async function handleSave(e) {
+    e.preventDefault();
+    setSaveError(null);
+    setSaving(true);
+    try {
+      const payload = { ...form };
+      for (const key of ['email', 'phone', 'company', 'source', 'notes']) {
+        if (!payload[key]) delete payload[key];
+      }
+      const data = await leadsApi.update(id, payload);
+      setLead(data.lead);
+      setForm(pickEditable(data.lead));
+    } catch (err) {
+      setSaveError(err);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleStatusChange(e) {
+    const status = e.target.value;
+    setStatusError(null);
+    const previous = lead.status;
+    setLead((prev) => ({ ...prev, status })); // optimistic
+    try {
+      const data = await leadsApi.changeStatus(id, status);
+      setLead(data.lead);
+    } catch (err) {
+      setLead((prev) => ({ ...prev, status: previous }));
+      setStatusError(err);
+    }
+  }
+
+  async function handleAssignChange(e) {
+    const value = e.target.value;
+    const assignedUserId = value === '' ? null : value;
+    setAssignError(null);
+    const previous = lead.assignedUserId;
+    setLead((prev) => ({ ...prev, assignedUserId })); // optimistic
+    try {
+      const data = await leadsApi.assign(id, assignedUserId);
+      setLead(data.lead);
+    } catch (err) {
+      setLead((prev) => ({ ...prev, assignedUserId: previous }));
+      setAssignError(err);
+    }
+  }
+
+  async function handleDelete() {
+    if (!window.confirm('Delete this lead? This cannot be undone.')) return;
+    setDeleteError(null);
+    try {
+      await leadsApi.remove(id);
+      navigate('/leads', { replace: true });
+    } catch (err) {
+      setDeleteError(err);
+    }
+  }
+
+  if (loading) return <Spinner />;
+  if (error) {
+    return (
+      <div className="page-narrow">
+        <ErrorBanner error={error} onRetry={load} />
+      </div>
+    );
+  }
+  if (!lead) return null;
+
+  return (
+    <div className="page-narrow">
+      <div className="page-header">
+        <h1>{lead.name}</h1>
+        <button type="button" className="danger" onClick={handleDelete}>
+          Delete
+        </button>
+      </div>
+      <ErrorBanner error={deleteError} />
+      <p className="muted small">
+        Created {formatDateTime(lead.createdAt)} · Updated {formatDateTime(lead.updatedAt)}
+      </p>
+
+      <div className="card">
+        <h2>Status & assignment</h2>
+        <ErrorBanner error={statusError} />
+        <ErrorBanner error={assignError} />
+        <div className="inline-fields">
+          <label>
+            Status
+            <select value={lead.status} onChange={handleStatusChange}>
+              {LEAD_STATUS.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Assigned to
+            <select value={lead.assignedUserId || ''} onChange={handleAssignChange}>
+              <option value="">Unassigned</option>
+              {users ? (
+                users.map((u) => (
+                  <option key={u._id} value={u._id}>
+                    {u.name}
+                    {u._id === user?._id ? ' (me)' : ''}
+                  </option>
+                ))
+              ) : (
+                <option value={user?._id}>Me</option>
+              )}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <form className="card form" onSubmit={handleSave}>
+        <h2>Details</h2>
+        <ErrorBanner error={saveError} />
+        <label>
+          Name *
+          <input name="name" required value={form.name} onChange={handleChange} />
+        </label>
+        <label>
+          Email
+          <input type="email" name="email" value={form.email} onChange={handleChange} />
+        </label>
+        <label>
+          Phone
+          <input name="phone" value={form.phone} onChange={handleChange} />
+        </label>
+        <label>
+          Company
+          <input name="company" value={form.company} onChange={handleChange} />
+        </label>
+        <label>
+          Source
+          <input name="source" value={form.source} onChange={handleChange} />
+        </label>
+        <label>
+          Notes
+          <textarea name="notes" value={form.notes} onChange={handleChange} rows={4} />
+        </label>
+        <div className="form-actions">
+          <button type="submit" disabled={saving}>
+            {saving ? 'Saving…' : 'Save changes'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

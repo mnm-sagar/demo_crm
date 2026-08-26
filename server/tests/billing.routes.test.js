@@ -310,6 +310,36 @@ describe('GET /api/plans (public)', () => {
 });
 
 describe('/api/admin/* — SUPER_ADMIN-only, never tenant-scoped', () => {
+  it('GET /api/admin/plans rejects a TENANT_OWNER with 403', async () => {
+    mockAuthenticatedUser(owner);
+    mockTenant();
+
+    const res = await request(app).get('/api/admin/plans').set('Authorization', `Bearer ${tokenFor(owner)}`);
+
+    expect(res.status).toBe(403);
+    expect(Plan.find).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/plans returns every plan (including inactive) for SUPER_ADMIN, unlike the public GET /api/plans', async () => {
+    mockAuthenticatedUser(superAdmin);
+    // listAllPlans only chains .sort() (no pagination) — mockSortable, not
+    // the paginated makeListQuery (.sort().skip().limit()) used elsewhere.
+    Plan.find.mockReturnValue(
+      mockSortable([
+        { _id: 'planActive', name: 'Lead Management', isActive: true },
+        { _id: 'planInactive', name: 'Retired Plan', isActive: false },
+      ])
+    );
+
+    const res = await request(app).get('/api/admin/plans').set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.plans).toHaveLength(2);
+    // No isActive filter — the whole point of this endpoint vs. the public one.
+    expect(Plan.find).toHaveBeenCalledWith({});
+    expect(Tenant.findById).not.toHaveBeenCalled();
+  });
+
   it('POST /api/admin/plans rejects a TENANT_OWNER with 403', async () => {
     mockAuthenticatedUser(owner);
     mockTenant();

@@ -1,0 +1,120 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { usersApi } from '../../api/users';
+import ErrorBanner from '../../components/ErrorBanner';
+import Spinner from '../../components/Spinner';
+import Pagination from '../../components/Pagination';
+import StatusBadge from '../../components/StatusBadge';
+import { formatDate } from '../../utils/format';
+import { ROLES } from '../../utils/constants';
+
+export default function UserListPage() {
+  const [users, setUsers] = useState([]);
+  const [pagination, setPagination] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [page, setPage] = useState(1);
+  const [actionError, setActionError] = useState(null);
+
+  function load() {
+    setLoading(true);
+    setError(null);
+    usersApi
+      .list({ page, limit: 20 })
+      .then((data) => {
+        setUsers(data.users);
+        setPagination(data.pagination);
+      })
+      .catch((err) => setError(err))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(load, [page]);
+
+  async function toggleStatus(u) {
+    setActionError(null);
+    try {
+      const data = await usersApi.updateStatus(u._id, !u.isActive);
+      setUsers((prev) => prev.map((x) => (x._id === u._id ? data.user : x)));
+    } catch (err) {
+      setActionError(err);
+    }
+  }
+
+  async function remove(u) {
+    if (!window.confirm(`Delete user "${u.name}"? This cannot be undone.`)) return;
+    setActionError(null);
+    try {
+      await usersApi.remove(u._id);
+      setUsers((prev) => prev.filter((x) => x._id !== u._id));
+    } catch (err) {
+      setActionError(err);
+    }
+  }
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <h1>Users</h1>
+        <Link to="/users/new" className="button-link">
+          New User
+        </Link>
+      </div>
+
+      <ErrorBanner error={error} onRetry={load} />
+      <ErrorBanner error={actionError} />
+      {loading && <Spinner />}
+
+      {!loading && !error && (
+        <>
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th>Created</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((u) => {
+                const isOwner = u.role === ROLES.TENANT_OWNER;
+                return (
+                  <tr key={u._id}>
+                    <td>
+                      <Link to={`/users/${u._id}`}>{u.name}</Link>
+                    </td>
+                    <td>{u.email}</td>
+                    <td>{u.role.replace('_', ' ')}</td>
+                    <td>
+                      <StatusBadge active={u.isActive} />
+                    </td>
+                    <td>{formatDate(u.createdAt)}</td>
+                    <td>
+                      {isOwner ? (
+                        <span className="muted small">Owner account</span>
+                      ) : (
+                        <div className="row-actions">
+                          <button type="button" className="link-button" onClick={() => toggleStatus(u)}>
+                            {u.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                          <button type="button" className="link-button danger" onClick={() => remove(u)}>
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          <Pagination pagination={pagination} onPageChange={setPage} />
+        </>
+      )}
+    </div>
+  );
+}

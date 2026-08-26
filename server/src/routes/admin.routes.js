@@ -22,6 +22,7 @@ const router = express.Router();
 
 const superAdminOnly = [...authenticate, requireRole(ROLES.SUPER_ADMIN)];
 
+router.get('/plans', ...superAdminOnly, planAdminController.listAllPlans);
 router.post('/plans', ...superAdminOnly, validate(createPlanSchema), planAdminController.createPlan);
 router.patch('/plans/:id', ...superAdminOnly, validate(updatePlanSchema), planAdminController.updatePlan);
 router.patch('/plans/:id/status', ...superAdminOnly, validate(planStatusSchema), planAdminController.updatePlanStatus);
