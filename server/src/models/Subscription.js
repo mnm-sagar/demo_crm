@@ -20,6 +20,20 @@ const subscriptionSchema = new mongoose.Schema(
 );
 
 subscriptionSchema.index({ tenantId: 1, status: 1 });
-subscriptionSchema.index({ razorpayOrderId: 1 }, { unique: true, sparse: true });
+// NOT `sparse: true`: sparse indexes still index an explicitly-stored
+// `null` (they only skip documents where the field is entirely absent),
+// and every Subscription is created with `razorpayOrderId: null` by
+// default (register-company, before an order exists) — a sparse unique
+// index therefore rejects the SECOND such row ever inserted anywhere in
+// the whole DB with E11000, i.e. the second tenant registration always
+// fails. Found live while verifying cross-tenant isolation (two tenants
+// are required to prove isolation at all) — see multitenancy-security's
+// final report. A partial index scoped to actual string values has the
+// same idempotency-key guarantee once billing-razorpay sets a real order
+// id, without that null-collision bug.
+subscriptionSchema.index(
+  { razorpayOrderId: 1 },
+  { unique: true, partialFilterExpression: { razorpayOrderId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.models.Subscription || mongoose.model('Subscription', subscriptionSchema);
