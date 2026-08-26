@@ -23,6 +23,21 @@ const paymentSchema = new mongoose.Schema(
 );
 
 paymentSchema.index({ razorpayOrderId: 1 });
-paymentSchema.index({ razorpayPaymentId: 1 }, { unique: true, sparse: true });
+// NOT `sparse: true`: sparse indexes still index an explicitly-stored
+// `null` (they only skip documents where the field is entirely absent), and
+// every Payment is created with `razorpayPaymentId: null` by default (order
+// creation, before the buyer has actually paid) — a sparse unique index
+// therefore rejects the SECOND such row ever inserted anywhere in the whole
+// DB with E11000, i.e. the second payment/order created for ANY tenant
+// fails. Identical bug already found and fixed on Subscription.js
+// (razorpayOrderId) — see that model's comment. A partial index scoped to
+// actual string values has the same "one payment per razorpayPaymentId"
+// guarantee once billing-razorpay sets a real payment id on verification,
+// without the null-collision bug. See tests/billing.integration.test.js for
+// a live-DB regression test (two Payments created, no E11000).
+paymentSchema.index(
+  { razorpayPaymentId: 1 },
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string' } } }
+);
 
 module.exports = mongoose.models.Payment || mongoose.model('Payment', paymentSchema);

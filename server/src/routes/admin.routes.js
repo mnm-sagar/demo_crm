@@ -1,9 +1,38 @@
 const express = require('express');
 
-// Owned by billing-razorpay (plan CRUD) and multitenancy-security/auth-rbac
-// (tenant management): requireRole('SUPER_ADMIN') on every handler here.
-// Structurally separate from tenant routers so a tenant-scoped filter can
-// never accidentally apply to these (docs/ARCHITECTURE.md §5 rule 6).
+const validate = require('../middleware/validate');
+const { authenticate } = require('../middleware/auth');
+const requireRole = require('../middleware/requireRole');
+const { ROLES } = require('../utils/constants');
+const { createPlanSchema, updatePlanSchema, planStatusSchema } = require('../validators/plan.validator');
+const { listTenantsQuerySchema, tenantStatusSchema } = require('../validators/tenant.validator');
+const planAdminController = require('../controllers/planAdmin.controller');
+const tenantAdminController = require('../controllers/tenantAdmin.controller');
+
+/**
+ * Owned by billing-razorpay (plan CRUD, and tenant management picked up
+ * from multitenancy-security — see controllers/tenantAdmin.controller.js).
+ * requireRole('SUPER_ADMIN') on every handler here, deliberately WITHOUT
+ * resolveTenantContext or requireFeature (docs/ARCHITECTURE.md §5 rule 6) —
+ * this router must never accidentally inherit a tenant filter, and no
+ * tenant role can ever reach it (requireRole rejects before any handler
+ * code runs).
+ */
 const router = express.Router();
+
+const superAdminOnly = [...authenticate, requireRole(ROLES.SUPER_ADMIN)];
+
+router.post('/plans', ...superAdminOnly, validate(createPlanSchema), planAdminController.createPlan);
+router.patch('/plans/:id', ...superAdminOnly, validate(updatePlanSchema), planAdminController.updatePlan);
+router.patch('/plans/:id/status', ...superAdminOnly, validate(planStatusSchema), planAdminController.updatePlanStatus);
+
+router.get('/tenants', ...superAdminOnly, validate(listTenantsQuerySchema, 'query'), tenantAdminController.listTenants);
+router.get('/tenants/:id', ...superAdminOnly, tenantAdminController.getTenant);
+router.patch(
+  '/tenants/:id/status',
+  ...superAdminOnly,
+  validate(tenantStatusSchema),
+  tenantAdminController.updateTenantStatus
+);
 
 module.exports = router;
