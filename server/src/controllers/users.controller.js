@@ -4,12 +4,17 @@
  *   authenticate + resolveTenantContext + requireRole(TENANT_OWNER) +
  *   requireFeature(USER_MANAGEMENT)
  *
- * Only GET (list) and POST (create TENANT_USER) are implemented here —
- * PATCH /:id, PATCH /:id/status, and DELETE /:id are intentionally left for
- * a later step (see this agent's final report / WORKFLOW.md Step 7). Both
- * handlers below use utils/tenantScope.js so the same atomic, tenant-safe
- * pattern the later PATCH/DELETE handlers must also follow is already
- * proven end-to-end.
+ * Every tenant-owned lookup/write below goes through utils/tenantScope.js's
+ * atomic { _id, tenantId } helpers — never find-by-id-then-compare-then-write
+ * (the same pattern proven by leads/billing).
+ *
+ * The sole TENANT_OWNER per tenant (docs/ARCHITECTURE.md §8 Ambiguities
+ * Resolved #4) is deliberately protected from this endpoint's mutating
+ * actions (PATCH/status/DELETE): a tenant only ever has one owner, fixed at
+ * registration, so allowing it to deactivate/delete/edit itself (or, in
+ * principle, any other owner) through generic "user management" would risk
+ * an accidental tenant lockout with no recovery path in this assignment's
+ * scope. GET (list/read) still includes the owner for visibility.
  */
 const ApiError = require('../utils/ApiError');
 const catchAsync = require('../utils/catchAsync');
@@ -17,7 +22,20 @@ const { sendSuccess } = require('../utils/apiResponse');
 const sanitizeUser = require('../utils/sanitizeUser');
 const { User } = require('../models');
 const { ROLES } = require('../utils/constants');
-const { listTenantScoped, countTenantScoped } = require('../utils/tenantScope');
+const {
+  listTenantScoped,
+  countTenantScoped,
+  findByIdTenantScoped,
+  updateByIdTenantScoped,
+  deleteByIdTenantScoped,
+} = require('../utils/tenantScope');
+
+/** Shared guard for the mutating endpoints below — see file header comment. */
+function assertNotOwner(user) {
+  if (user.role === ROLES.TENANT_OWNER) {
+    throw new ApiError(403, 'The tenant owner account cannot be modified through this endpoint', 'CANNOT_MODIFY_OWNER');
+  }
+}
 
 /**
  * GET /api/users
@@ -85,4 +103,81 @@ const createUser = catchAsync(async (req, res) => {
   sendSuccess(res, { statusCode: 201, data: { user: sanitizeUser(user) } });
 });
 
-module.exports = { listUsers, createUser };
+/**
+ * GET /api/users/:id — tenant-scoped single read. findByIdTenantScoped
+ * returns null both when the id doesn't exist at all and when it belongs to
+ * another tenant — deliberately indistinguishable (a single 404).
+ */
+const getUser = catchAsync(async (req, res) => {
+  const user = await findByIdTenantScoped(User, req.params.id, req.user.tenantId);
+  if (!user) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  sendSuccess(res, { data: { user: sanitizeUser(user) } });
+});
+
+/**
+ * PATCH /api/users/:id — general edit (name/email only; see
+ * validators/user.validator.js's updateUserSchema for why role/tenantId/
+ * password are excluded). Owner-protected (see assertNotOwner).
+ */
+const updateUser = catchAsync(async (req, res) => {
+  const target = await findByIdTenantScoped(User, req.params.id, req.user.tenantId);
+  if (!target) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  assertNotOwner(target);
+
+  if (req.body.email) {
+    const existing = await User.findOne({ email: req.body.email, _id: { $ne: target._id } }).select('_id');
+    if (existing) {
+      throw new ApiError(409, 'An account with this email already exists', 'EMAIL_TAKEN');
+    }
+  }
+
+  const user = await updateByIdTenantScoped(User, req.params.id, req.user.tenantId, req.body);
+  if (!user) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  sendSuccess(res, { data: { user: sanitizeUser(user) } });
+});
+
+/**
+ * PATCH /api/users/:id/status — activate/deactivate. Owner-protected. An
+ * atomic tenant-scoped update — the tenant constraint is part of the same
+ * Mongo operation as the write.
+ */
+const updateUserStatus = catchAsync(async (req, res) => {
+  const target = await findByIdTenantScoped(User, req.params.id, req.user.tenantId);
+  if (!target) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  assertNotOwner(target);
+
+  const user = await updateByIdTenantScoped(User, req.params.id, req.user.tenantId, {
+    isActive: req.body.isActive,
+  });
+  if (!user) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  sendSuccess(res, { data: { user: sanitizeUser(user) } });
+});
+
+/**
+ * DELETE /api/users/:id — owner-protected, atomic tenant-scoped delete.
+ */
+const deleteUser = catchAsync(async (req, res) => {
+  const target = await findByIdTenantScoped(User, req.params.id, req.user.tenantId);
+  if (!target) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  assertNotOwner(target);
+
+  const user = await deleteByIdTenantScoped(User, req.params.id, req.user.tenantId);
+  if (!user) {
+    throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+  }
+  sendSuccess(res, { data: { user: sanitizeUser(user) } });
+});
+
+module.exports = { listUsers, createUser, getUser, updateUser, updateUserStatus, deleteUser };
