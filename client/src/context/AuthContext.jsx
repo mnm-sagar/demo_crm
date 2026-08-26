@@ -1,7 +1,7 @@
 import { createContext, useCallback, useEffect, useMemo, useState } from 'react';
 import { authApi } from '../api/auth';
 import { billingApi } from '../api/billing';
-import { setAuthToken, setUnauthorizedHandler } from '../api/client';
+import { getStoredToken, setAuthToken, setUnauthorizedHandler } from '../api/client';
 
 export const AuthContext = createContext(null);
 
@@ -18,11 +18,17 @@ const initialState = {
 };
 
 /**
- * Holds the JWT and hydrated user/tenant/subscription/plan state in memory
- * only (React state) — deliberately never localStorage/sessionStorage, so a
- * hard page refresh logs the user out. This is an accepted tradeoff (see
- * assignment brief / docs/ARCHITECTURE.md §8 Ambiguities Resolved #10), not
- * a bug — do not "fix" it by persisting the token.
+ * Holds the JWT and hydrated user/tenant/subscription/plan state in React
+ * state, mirrored to sessionStorage (see api/client.js) so a reload/new-tab
+ * doesn't silently log the user out. Tenant-less localStorage was avoided on
+ * purpose — sessionStorage clears when the tab/window closes, a deliberate
+ * middle ground between "logged out on every reload" (the original design,
+ * changed after real usability feedback) and "logged in forever on this
+ * machine."
+ *
+ * A stored token is never trusted blindly: the bootstrap effect below
+ * re-validates it against the server (GET /auth/me) before treating the
+ * session as real, exactly like a fresh login would.
  *
  * This context is the ONLY place tenant/plan/feature info is read from for
  * UI decisions (nav, route guards). It is always sourced from the backend
@@ -33,9 +39,11 @@ const initialState = {
 export function AuthProvider({ children }) {
   const [state, setState] = useState(initialState);
   // Distinguishes "we haven't tried anything yet" from "we know the user is
-  // logged out" so ProtectedRoute doesn't flash a redirect during the
-  // in-flight /me hydration that follows login/register.
-  const [isBootstrapping, setIsBootstrapping] = useState(false);
+  // logged out" so ProtectedRoute/RootRedirect don't flash a login redirect
+  // or the marketing page during the in-flight /me hydration that follows
+  // login/register, OR — the case this now also covers — while a stored
+  // token from a previous session is being re-validated on first load.
+  const [isBootstrapping, setIsBootstrapping] = useState(() => Boolean(getStoredToken()));
 
   const clearAuth = useCallback(() => {
     setAuthToken(null);
@@ -49,6 +57,33 @@ export function AuthProvider({ children }) {
     // once `user` becomes null.
     setUnauthorizedHandler(clearAuth);
   }, [clearAuth]);
+
+  useEffect(() => {
+    // On first load, re-validate any token left over from a previous
+    // session in this tab. A missing/expired/tampered token fails GET
+    // /auth/me with a 401, which the interceptor above already routes to
+    // clearAuth() — the catch here just guards a non-401 failure (e.g. the
+    // backend being briefly unreachable) so bootstrapping can't hang forever.
+    const stored = getStoredToken();
+    if (!stored) {
+      setIsBootstrapping(false);
+      return;
+    }
+    setAuthToken(stored);
+    setState((prev) => ({ ...prev, token: stored }));
+    authApi
+      .me()
+      .then((data) => {
+        setState((prev) => ({ ...prev, user: data.user, tenant: data.tenant, subscription: data.subscription, plan: data.plan }));
+      })
+      .catch(() => {
+        clearAuth();
+      })
+      .finally(() => setIsBootstrapping(false));
+    // Intentionally runs once on mount only — not on every clearAuth
+    // identity change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const applyAuthPayload = useCallback((payload) => {
     setAuthToken(payload.token);

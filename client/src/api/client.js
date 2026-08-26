@@ -8,14 +8,38 @@ const api = axios.create({
   baseURL: API_URL,
 });
 
-// The JWT lives in memory only (see context/AuthContext.jsx) — never in
-// localStorage/sessionStorage/cookies. This module-level variable is the
-// single place the axios instance reads it from; AuthContext is the single
-// place that writes it, via setAuthToken().
+// The JWT is held in this module-level variable (what the axios instance
+// actually reads on every request) and mirrored into sessionStorage so a
+// page reload/new-tab-at-the-same-URL doesn't silently log the user out —
+// a real usability problem in practice (e.g. clicking the brand logo,
+// bookmarking a page, or just hitting refresh). sessionStorage (not
+// localStorage) is a deliberate middle ground: it survives a reload within
+// the same tab, but clears the moment the tab/window is closed, so a
+// forgotten shared/public machine doesn't stay logged in indefinitely.
+// AuthContext is the only caller of setAuthToken(); its bootstrap effect is
+// what reads the stored token back via getStoredToken() and re-validates it
+// with the server (GET /auth/me) before trusting it.
+const TOKEN_STORAGE_KEY = 'wgz_auth_token';
 let authToken = null;
 
 export function setAuthToken(token) {
   authToken = token;
+  try {
+    if (token) sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    else sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+  } catch {
+    // sessionStorage can throw in some locked-down environments (e.g. certain
+    // private-browsing configurations) — the app still works, it just won't
+    // survive a reload in that case.
+  }
+}
+
+export function getStoredToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 // AuthContext registers itself here so the response interceptor (which runs

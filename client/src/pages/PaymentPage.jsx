@@ -63,7 +63,13 @@ export default function PaymentPage() {
         order_id: order.orderId,
         name: 'Warrgyizmorsch CRM',
         description: plan ? `${plan.name} subscription` : 'Subscription',
-        prefill: { name: user?.name, email: user?.email },
+        // Razorpay Checkout's own "Contact details" step otherwise makes the
+        // payer type a mobile number by hand before it'll show payment
+        // methods at all. Prefilling a validly-formatted Test Mode number
+        // here lets it skip straight past that step (the field stays
+        // editable — this isn't collected anywhere in our own signup form,
+        // there's nothing real to prefill it with).
+        prefill: { name: user?.name, email: user?.email, contact: '9876543210' },
         theme: { color: '#5b34d6' },
         handler: async (response) => {
           setVerifying(true);

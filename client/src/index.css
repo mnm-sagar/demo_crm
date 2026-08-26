@@ -514,6 +514,124 @@ button.danger:hover:not(:disabled) {
   color: var(--color-text-secondary);
 }
 
+/* Split-screen login: dark brand panel + form panel. */
+.auth-split {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.auth-split-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: var(--space-6) var(--space-7);
+  background: radial-gradient(circle at 15% 0%, #7452e8 0%, var(--color-primary-dark) 45%, #2c1a6b 100%);
+  color: #fff;
+}
+.auth-split-brand-mark {
+  color: #fff;
+  font-size: 1.05rem;
+}
+.auth-split-brand-mark svg {
+  color: #fff;
+}
+.auth-split-brand-body {
+  max-width: 420px;
+  margin: auto 0;
+}
+.auth-split-brand-icon {
+  width: 52px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  margin-bottom: var(--space-5);
+}
+.auth-split-brand-body h1 {
+  font-size: 1.9rem;
+  color: #fff;
+  margin-bottom: var(--space-3);
+}
+.auth-split-brand-body > p {
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 1rem;
+  line-height: 1.55;
+  margin: 0 0 var(--space-6);
+}
+.auth-split-trust-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.auth-split-trust-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.92);
+}
+.auth-split-trust-list svg {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  padding: 3px;
+  box-sizing: content-box;
+}
+.auth-split-form-side {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--color-bg);
+}
+.auth-split-card {
+  box-shadow: none;
+  border: none;
+  background: transparent;
+  padding: var(--space-5);
+}
+.auth-split-card h2 {
+  font-size: 1.5rem;
+  margin-bottom: var(--space-1);
+}
+.auth-split-card-subtitle {
+  margin: 0 0 var(--space-5);
+  font-size: 0.92rem;
+}
+.auth-split-card-mobile-brand {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .auth-split-card-mobile-brand {
+    display: inline-flex;
+    margin-bottom: var(--space-4);
+  }
+  .auth-split {
+    grid-template-columns: 1fr;
+  }
+  .auth-split-brand {
+    display: none;
+  }
+  .auth-split-card {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    box-shadow: var(--shadow-lg);
+    border-radius: var(--radius-lg);
+    max-width: 380px;
+    width: 100%;
+  }
+}
+
 /* ===================== Onboarding wizard (pricing/register/payment/success) ===================== */
 .onboarding-page {
   min-height: 100vh;
@@ -1086,6 +1204,13 @@ button.danger:hover:not(:disabled) {
   padding: var(--space-4);
   color: var(--color-muted);
   font-size: 0.88rem;
+}
+.full-page-spinner {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--color-bg);
 }
 
 .muted {

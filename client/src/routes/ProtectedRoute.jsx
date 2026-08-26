@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import FullPageSpinner from '../components/FullPageSpinner';
 
 /**
  * IMPORTANT: this is a UX convenience only, NOT a security boundary.
@@ -11,8 +12,15 @@ import { useAuth } from '../hooks/useAuth';
  * doesn't already enforce.
  */
 export default function ProtectedRoute() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isBootstrapping } = useAuth();
   const location = useLocation();
+
+  // A stored session (see AuthContext's bootstrap effect) is still being
+  // re-validated against the server — don't redirect to /login yet, that
+  // would flash a login screen for someone who's actually still logged in.
+  if (isBootstrapping) {
+    return <FullPageSpinner />;
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location }} />;

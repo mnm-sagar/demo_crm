@@ -2,6 +2,7 @@ import { Navigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { ROLES } from '../utils/constants';
 import HomePage from '../pages/HomePage';
+import FullPageSpinner from '../components/FullPageSpinner';
 
 /**
  * Sends "/" to the most useful place for the current session. An
@@ -11,8 +12,11 @@ import HomePage from '../pages/HomePage';
  * being force-redirected to /login (CLAUDE.md Part A #6).
  */
 export default function RootRedirect() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isBootstrapping, user } = useAuth();
 
+  // A stored session is still being re-validated (see AuthContext) — avoid
+  // flashing the marketing page for a visitor who's actually still logged in.
+  if (isBootstrapping) return <FullPageSpinner />;
   if (!isAuthenticated) return <HomePage />;
   if (user.role === ROLES.SUPER_ADMIN) return <Navigate to="/admin/plans" replace />;
   return <Navigate to="/dashboard" replace />;

@@ -2,9 +2,15 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ErrorBanner from '../components/ErrorBanner';
-import { IconLogoMark } from '../components/icons';
+import { IconCheck, IconLogoMark, IconShield } from '../components/icons';
 import { isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
+
+const TRUST_POINTS = [
+  'Every request is scoped server-side to your tenant — never trusted from the client.',
+  'Feature access is re-checked on the backend on every request, not just hidden in the UI.',
+  'Payments only activate a subscription after a real signature is verified.',
+];
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -40,33 +46,61 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="auth-page">
-      <form className="auth-card" onSubmit={handleSubmit}>
-        <Link to="/" className="brand-mark auth-card-brand">
+    <div className="auth-split">
+      <div className="auth-split-brand">
+        <Link to="/" className="brand-mark auth-split-brand-mark">
           <IconLogoMark size={22} />
           <span>Warrgyizmorsch</span>
         </Link>
-        <h1>Log in</h1>
-        <ErrorBanner error={error} />
 
-        <label>
-          Email
-          <input type="email" name="email" required value={form.email} onChange={handleChange} autoFocus />
-        </label>
+        <div className="auth-split-brand-body">
+          <div className="auth-split-brand-icon">
+            <IconShield size={28} strokeWidth={1.5} />
+          </div>
+          <h1>Welcome back.</h1>
+          <p>Pick up right where you left off — your leads, your team, and your plan are all still here.</p>
 
-        <label>
-          Password
-          <input type="password" name="password" required value={form.password} onChange={handleChange} />
-        </label>
+          <ul className="auth-split-trust-list">
+            {TRUST_POINTS.map((point) => (
+              <li key={point}>
+                <IconCheck size={15} strokeWidth={2.25} />
+                <span>{point}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
 
-        <button type="submit" disabled={submitting}>
-          {submitting ? 'Logging in…' : 'Log in'}
-        </button>
+      <div className="auth-split-form-side">
+        <form className="auth-card auth-split-card" onSubmit={handleSubmit}>
+          <Link to="/" className="brand-mark auth-split-card-mobile-brand">
+            <IconLogoMark size={20} />
+            <span>Warrgyizmorsch</span>
+          </Link>
+          <h2>Log in</h2>
+          <p className="muted auth-split-card-subtitle">Enter your details to access your workspace.</p>
 
-        <p className="auth-switch">
-          Need a company account? <Link to="/pricing">Register</Link>
-        </p>
-      </form>
+          <ErrorBanner error={error} />
+
+          <label>
+            Email
+            <input type="email" name="email" required value={form.email} onChange={handleChange} autoFocus />
+          </label>
+
+          <label>
+            Password
+            <input type="password" name="password" required value={form.password} onChange={handleChange} />
+          </label>
+
+          <button type="submit" disabled={submitting}>
+            {submitting ? 'Logging in…' : 'Log in'}
+          </button>
+
+          <p className="auth-switch">
+            Need a company account? <Link to="/pricing">Register</Link>
+          </p>
+        </form>
+      </div>
     </div>
   );
 }
