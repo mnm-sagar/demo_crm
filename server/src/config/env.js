@@ -19,7 +19,7 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  PORT: z.coerce.number().int().positive().default(5000),
+  PORT: z.coerce.number().int().positive().default(5050),
   MONGO_URI: z
     .string({ required_error: 'MONGO_URI is required' })
     .min(1, 'MONGO_URI is required (see .env.example)'),
