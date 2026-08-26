@@ -15,8 +15,26 @@
  * auth-rbac's register-company flow) — see ARCHITECTURE.md §8/§10 #1 and
  * the README note that ships with this scaffold.
  */
+const dns = require('dns');
 const mongoose = require('mongoose');
 const config = require('./env');
+
+// Some Windows/VPN/corporate network setups report a broken loopback
+// resolver (dns.getServers() === ['127.0.0.1']) to Node's c-ares stack even
+// though the OS's own resolver works fine (e.g. nslookup succeeds). This
+// breaks the DNS SRV lookup `mongodb+srv://` URIs depend on with
+// `querySrv ECONNREFUSED`, even though the network itself is fine. Detected
+// and reproduced on this project's dev machine. Rather than bake a
+// permanent override into every environment, only fall back to public
+// resolvers, and only once, if the first connection attempt fails with a
+// DNS-shaped error.
+function isDnsLookupError(err) {
+  return Boolean(
+    err &&
+      (err.code === 'ECONNREFUSED' || err.code === 'ENOTFOUND' || err.code === 'EAI_AGAIN') &&
+      /querysrv|querySrv|getaddrinfo|dns/i.test(String(err.message || err))
+  );
+}
 
 mongoose.connection.on('connected', () => {
   console.log(`[mongo] connected -> ${maskUri(config.MONGO_URI)}`);
@@ -39,9 +57,22 @@ function maskUri(uri) {
 }
 
 async function connectDB() {
-  await mongoose.connect(config.MONGO_URI, {
-    serverSelectionTimeoutMS: 5000,
-  });
+  try {
+    await mongoose.connect(config.MONGO_URI, {
+      serverSelectionTimeoutMS: 5000,
+    });
+  } catch (err) {
+    if (!isDnsLookupError(err)) throw err;
+    console.warn(
+      '[mongo] initial connection failed with a DNS-shaped error ' +
+        `(${err.code}); retrying once with public DNS resolvers (1.1.1.1, 8.8.8.8) ` +
+        'as a fallback for broken local resolver configs.'
+    );
+    dns.setServers(['1.1.1.1', '8.8.8.8']);
+    await mongoose.connect(config.MONGO_URI, {
+      serverSelectionTimeoutMS: 5000,
+    });
+  }
   return mongoose.connection;
 }
 
