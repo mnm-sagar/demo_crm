@@ -7,8 +7,10 @@ import RootRedirect from './routes/RootRedirect';
 import AppLayout from './layouts/AppLayout';
 
 import LoginPage from './pages/LoginPage';
+import PricingPage from './pages/PricingPage';
 import RegisterPage from './pages/RegisterPage';
 import PaymentPage from './pages/PaymentPage';
+import PaymentSuccessPage from './pages/PaymentSuccessPage';
 import DashboardPage from './pages/DashboardPage';
 import LeadListPage from './pages/leads/LeadListPage';
 import LeadNewPage from './pages/leads/LeadNewPage';
@@ -28,12 +30,14 @@ export default function App() {
       <Routes>
         <Route path="/" element={<RootRedirect />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/pricing" element={<PricingPage />} />
         <Route path="/register" element={<RegisterPage />} />
 
         <Route element={<ProtectedRoute />}>
           {/* Deliberately outside AppLayout: the owner may land here with a
               PENDING_PAYMENT tenant, before any module nav makes sense. */}
           <Route path="/payment" element={<PaymentPage />} />
+          <Route path="/payment/success" element={<PaymentSuccessPage />} />
 
           <Route element={<AppLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />

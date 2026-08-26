@@ -25,6 +25,17 @@ export function hasFeature(plan, feature) {
   return Boolean(plan && Array.isArray(plan.features) && plan.features.includes(feature));
 }
 
+// Display-only label for a plan's raw feature constant (e.g. "LEAD_MANAGEMENT"
+// -> "Lead Management"). Purely cosmetic — never used for authorization.
+export function featureLabel(feature) {
+  if (!feature) return '';
+  return feature
+    .toLowerCase()
+    .split('_')
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
 export function isSubscriptionActive(subscription) {
   if (!subscription) return false;
   if (subscription.status !== 'ACTIVE') return false;

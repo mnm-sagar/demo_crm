@@ -2,12 +2,23 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { hasFeature, isSubscriptionActive } from '../utils/format';
 import { FEATURES, ROLES } from '../utils/constants';
+import {
+  IconDashboard,
+  IconLeads,
+  IconUsers,
+  IconPlans,
+  IconTenants,
+  IconPayments,
+  IconLogout,
+  IconLock,
+  IconLogoMark,
+} from '../components/icons';
 
 /**
  * Feature-based navigation (CLAUDE.md §11/§12): links to modules the
- * tenant's plan doesn't include are not shown (rather than shown-but-broken)
- * — this is UX polish only, the backend independently rejects any direct
- * API call regardless of what nav we render.
+ * tenant's plan doesn't include render locked (with a lock icon), not
+ * shown-but-broken — this is UX polish only, the backend independently
+ * rejects any direct API call regardless of what nav we render.
  */
 export default function AppLayout() {
   const { user, tenant, plan, subscription, logout } = useAuth();
@@ -30,56 +41,92 @@ export default function AppLayout() {
 
   return (
     <div className="app-shell">
-      <header className="app-header">
-        <div className="app-header-brand">
-          <span className="brand">Warrgyizmorsch CRM</span>
-          {tenant && <span className="tenant-name">{tenant.name}</span>}
+      <aside className="app-sidebar">
+        <div className="app-sidebar-brand">
+          <IconLogoMark size={22} />
+          <span>Warrgyizmorsch</span>
         </div>
 
-        {!isSuperAdmin && (
-          <nav className="app-nav">
-            <NavLink to="/dashboard">Dashboard</NavLink>
-            {canSeeLeads ? (
-              <NavLink to="/leads">Leads</NavLink>
-            ) : (
-              <span className="nav-locked" title="Not included in your current plan">
-                Leads 🔒
+        <nav className="app-sidebar-nav">
+          {!isSuperAdmin && (
+            <>
+              <span className="app-nav-group-label">Workspace</span>
+              <NavLink to="/dashboard" className="app-nav-link">
+                <IconDashboard size={18} />
+                <span className="app-nav-label">Dashboard</span>
+              </NavLink>
+
+              {canSeeLeads ? (
+                <NavLink to="/leads" className="app-nav-link">
+                  <IconLeads size={18} />
+                  <span className="app-nav-label">Leads</span>
+                </NavLink>
+              ) : (
+                <span className="app-nav-link app-nav-link-locked" title="Not included in your current plan">
+                  <IconLeads size={18} />
+                  <span className="app-nav-label">Leads</span>
+                  <IconLock size={13} className="app-nav-lock" />
+                </span>
+              )}
+
+              {isTenantOwner &&
+                (canSeeUsers ? (
+                  <NavLink to="/users" className="app-nav-link">
+                    <IconUsers size={18} />
+                    <span className="app-nav-label">Users</span>
+                  </NavLink>
+                ) : (
+                  <span className="app-nav-link app-nav-link-locked" title="Requires the Full CRM plan">
+                    <IconUsers size={18} />
+                    <span className="app-nav-label">Users</span>
+                    <IconLock size={13} className="app-nav-lock" />
+                  </span>
+                ))}
+            </>
+          )}
+
+          {isSuperAdmin && (
+            <>
+              <span className="app-nav-group-label">Platform</span>
+              <NavLink to="/admin/plans" className="app-nav-link">
+                <IconPlans size={18} />
+                <span className="app-nav-label">Plans</span>
+              </NavLink>
+              <NavLink to="/admin/tenants" className="app-nav-link">
+                <IconTenants size={18} />
+                <span className="app-nav-label">Tenants</span>
+              </NavLink>
+              <NavLink to="/admin/payments" className="app-nav-link">
+                <IconPayments size={18} />
+                <span className="app-nav-label">Payments</span>
+              </NavLink>
+            </>
+          )}
+        </nav>
+      </aside>
+
+      <div className="app-body">
+        <header className="app-topbar">
+          <div className="app-topbar-tenant">{tenant ? tenant.name : isSuperAdmin ? 'Platform administration' : ''}</div>
+
+          <div className="app-topbar-user">
+            {user && (
+              <span className="user-summary">
+                {user.name}
+                <span className="role-tag">{user.role.replace('_', ' ')}</span>
               </span>
             )}
-            {isTenantOwner &&
-              (canSeeUsers ? (
-                <NavLink to="/users">Users</NavLink>
-              ) : (
-                <span className="nav-locked" title="Requires the Full CRM plan">
-                  Users 🔒
-                </span>
-              ))}
-          </nav>
-        )}
+            <button type="button" className="app-logout-button" onClick={handleLogout}>
+              <IconLogout size={16} />
+              Logout
+            </button>
+          </div>
+        </header>
 
-        {isSuperAdmin && (
-          <nav className="app-nav">
-            <NavLink to="/admin/plans">Plans</NavLink>
-            <NavLink to="/admin/tenants">Tenants</NavLink>
-            <NavLink to="/admin/payments">Payments</NavLink>
-          </nav>
-        )}
-
-        <div className="app-header-user">
-          {user && (
-            <span className="user-summary">
-              {user.name} <span className="role-tag">{user.role.replace('_', ' ')}</span>
-            </span>
-          )}
-          <button type="button" className="link-button" onClick={handleLogout}>
-            Logout
-          </button>
-        </div>
-      </header>
-
-      <main className="app-main">
-        <Outlet />
-      </main>
+        <main className="app-main">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

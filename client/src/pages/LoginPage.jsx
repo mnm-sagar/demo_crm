@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ErrorBanner from '../components/ErrorBanner';
+import { IconLogoMark } from '../components/icons';
 import { isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
 
@@ -41,6 +42,10 @@ export default function LoginPage() {
   return (
     <div className="auth-page">
       <form className="auth-card" onSubmit={handleSubmit}>
+        <Link to="/" className="brand-mark auth-card-brand">
+          <IconLogoMark size={22} />
+          <span>Warrgyizmorsch</span>
+        </Link>
         <h1>Log in</h1>
         <ErrorBanner error={error} />
 
@@ -59,7 +64,7 @@ export default function LoginPage() {
         </button>
 
         <p className="auth-switch">
-          Need a company account? <Link to="/register">Register</Link>
+          Need a company account? <Link to="/pricing">Register</Link>
         </p>
       </form>
     </div>

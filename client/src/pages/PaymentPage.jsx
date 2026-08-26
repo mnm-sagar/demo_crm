@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { billingApi } from '../api/billing';
 import { loadRazorpayCheckout } from '../utils/loadRazorpay';
+import OnboardingLayout from '../layouts/OnboardingLayout';
 import ErrorBanner from '../components/ErrorBanner';
 import Spinner from '../components/Spinner';
 import { formatMoney, isSubscriptionActive } from '../utils/format';
@@ -63,7 +64,7 @@ export default function PaymentPage() {
         name: 'Warrgyizmorsch CRM',
         description: plan ? `${plan.name} subscription` : 'Subscription',
         prefill: { name: user?.name, email: user?.email },
-        theme: { color: '#2f5fed' },
+        theme: { color: '#5b34d6' },
         handler: async (response) => {
           setVerifying(true);
           setError(null);
@@ -74,7 +75,7 @@ export default function PaymentPage() {
               razorpay_signature: response.razorpay_signature,
             });
             await refreshMe();
-            navigate('/dashboard', { replace: true });
+            navigate('/payment/success', { replace: true });
           } catch (err) {
             // INVALID_SIGNATURE (or any other verify failure) — the
             // subscription stays PENDING on the backend. Let the user retry.
@@ -96,12 +97,12 @@ export default function PaymentPage() {
   }
 
   return (
-    <div className="page-narrow">
-      <div className="card">
+    <OnboardingLayout step="payment">
+      <div className="auth-card">
         <h1>Complete payment</h1>
 
         {plan ? (
-          <p>
+          <p className="payment-plan-summary">
             Plan: <strong>{plan.name}</strong> — {formatMoney(plan.price, plan.currency)} for {plan.validityDays}{' '}
             days
           </p>
@@ -137,6 +138,6 @@ export default function PaymentPage() {
           Test Mode — use card 4111 1111 1111 1111, any future expiry, any CVV.
         </p>
       </div>
-    </div>
+    </OnboardingLayout>
   );
 }

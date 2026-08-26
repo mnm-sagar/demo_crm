@@ -4,6 +4,7 @@ import { useAuth } from '../hooks/useAuth';
 import { leadsApi } from '../api/leads';
 import { formatDate, formatMoney, hasFeature, isSubscriptionActive } from '../utils/format';
 import { FEATURES, ROLES } from '../utils/constants';
+import { IconCheckCircle, IconLock, IconLeads } from '../components/icons';
 
 // CLAUDE.md §11: "Do not spend excessive time building analytics." — this
 // is deliberately just a count via GET /api/leads?limit=1, not a real
@@ -64,8 +65,22 @@ export default function DashboardPage() {
         <div className="card">
           <h2>Modules</h2>
           <ul className="module-list">
-            <li>Lead Management {canSeeLeads ? '✅' : '🔒'}</li>
-            <li>User Management {canSeeUsers ? '✅' : '🔒'}</li>
+            <li>
+              <span>Lead Management</span>
+              {canSeeLeads ? (
+                <IconCheckCircle size={16} className="module-status-icon module-status-on" />
+              ) : (
+                <IconLock size={14} className="module-status-icon module-status-off" />
+              )}
+            </li>
+            <li>
+              <span>User Management</span>
+              {canSeeUsers ? (
+                <IconCheckCircle size={16} className="module-status-icon module-status-on" />
+              ) : (
+                <IconLock size={14} className="module-status-icon module-status-off" />
+              )}
+            </li>
           </ul>
           {!active && <p className="muted small">Modules unlock once your subscription is active.</p>}
         </div>
@@ -73,7 +88,10 @@ export default function DashboardPage() {
         {canSeeLeads && (
           <div className="card">
             <h2>Leads</h2>
-            <p className="stat">{leadCount ?? '—'}</p>
+            <p className="stat">
+              <IconLeads size={22} className="stat-icon" />
+              {leadCount ?? '—'}
+            </p>
             <Link to="/leads" className="link-button">
               View leads
             </Link>
