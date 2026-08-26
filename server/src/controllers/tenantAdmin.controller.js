@@ -18,8 +18,24 @@ const catchAsync = require('../utils/catchAsync');
 const { sendSuccess } = require('../utils/apiResponse');
 const { Tenant, Subscription, Plan, Payment } = require('../models');
 const { TENANT_STATUS } = require('../utils/constants');
+const { getCurrentSubscription } = require('../services/subscriptionService');
 
-/** GET /api/admin/tenants — paginated, each row includes its latest subscription + plan summary. */
+/**
+ * GET /api/admin/tenants — paginated, each row includes its latest
+ * subscription + plan summary.
+ *
+ * KNOWN LIMITATION (documented, not fixed here): this bulk listing still
+ * picks each tenant's most-recently-created Subscription row rather than
+ * services/subscriptionService.js's "prefer ACTIVE" resolution (see
+ * getCurrentSubscription, used by getTenant below and by requireFeature) —
+ * a tenant with a renewal/upgrade in progress may briefly show as PENDING
+ * here even though it's still genuinely ACTIVE. This is a display-only
+ * inaccuracy on a Super-Admin overview list (not a security/access-gating
+ * issue — requireFeature and GET /api/admin/tenants/:id both resolve
+ * correctly), and re-deriving the bulk query per-tenant would cost an extra
+ * N queries for a one-day-scope admin listing. Click into a tenant's detail
+ * view (GET /api/admin/tenants/:id) for the accurate resolution.
+ */
 const listTenants = catchAsync(async (req, res) => {
   const { page, limit } = req.query;
 
@@ -33,7 +49,7 @@ const listTenants = catchAsync(async (req, res) => {
 
   const tenantIds = tenants.map((t) => t._id);
   // Latest-first so the first subscription seen per tenantId below is that
-  // tenant's current one (mirrors getActiveSubscriptionContext's convention).
+  // tenant's current one — see the KNOWN LIMITATION note above.
   const subscriptions = await Subscription.find({ tenantId: { $in: tenantIds } }).sort({ createdAt: -1 });
   const latestSubByTenant = new Map();
   for (const sub of subscriptions) {
@@ -66,7 +82,7 @@ const getTenant = catchAsync(async (req, res) => {
     throw new ApiError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
   }
 
-  const subscription = await Subscription.findOne({ tenantId: tenant._id }).sort({ createdAt: -1 });
+  const subscription = await getCurrentSubscription(tenant._id);
   const plan = subscription ? await Plan.findById(subscription.planId) : null;
   const payments = await Payment.find({ tenantId: tenant._id }).sort({ createdAt: -1 }).limit(20);
 

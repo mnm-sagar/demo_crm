@@ -10,6 +10,7 @@ const { sendSuccess } = require('../utils/apiResponse');
 const sanitizeUser = require('../utils/sanitizeUser');
 const { signAccessToken } = require('../utils/jwt');
 const billingService = require('../services/billingService');
+const { getCurrentSubscription } = require('../services/subscriptionService');
 const { User, Tenant, Plan, Subscription } = require('../models');
 const { ROLES, TENANT_STATUS, SUBSCRIPTION_STATUS } = require('../utils/constants');
 
@@ -166,9 +167,16 @@ const logout = catchAsync(async (req, res) => {
 /**
  * GET /api/auth/me (authenticated)
  *
- * Subscription/plan lookup here is minimal/best-effort (latest Subscription
- * row for the tenant) — full ACTIVE/expiry resolution and feature checks
- * are multitenancy-security's requireFeature, not this endpoint.
+ * Subscription/plan lookup here is display-only (this endpoint doesn't gate
+ * anything — full ACTIVE/expiry enforcement is multitenancy-security's
+ * requireFeature), but it must still resolve "the tenant's current
+ * subscription" the same way requireFeature does — see
+ * services/subscriptionService.js's getCurrentSubscription for why a naive
+ * "most recently created row" pick is wrong (a renewal/upgrade in progress
+ * would otherwise show as if the tenant's paid plan disappeared). The plan
+ * is still fetched even when the resolved subscription isn't ACTIVE (e.g.
+ * PENDING right after registration), so the dashboard can say "you selected
+ * Full CRM, payment pending" rather than showing nothing.
  */
 const me = catchAsync(async (req, res) => {
   const { user } = req;
@@ -178,7 +186,7 @@ const me = catchAsync(async (req, res) => {
 
   if (user.tenantId) {
     tenant = await Tenant.findById(user.tenantId);
-    subscription = await Subscription.findOne({ tenantId: user.tenantId }).sort({ createdAt: -1 });
+    subscription = await getCurrentSubscription(user.tenantId);
     if (subscription) {
       plan = await Plan.findById(subscription.planId);
     }

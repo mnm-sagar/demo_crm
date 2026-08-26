@@ -156,6 +156,37 @@ describe('requireFeature', () => {
       .get('/protected')
       .query({ tenantId: 'tenantB-attempt' });
 
-    expect(Subscription.findOne).toHaveBeenCalledWith({ tenantId: 'tenantA' });
+    // getCurrentSubscription's first query prefers a genuinely-ACTIVE row
+    // (see services/subscriptionService.js) — tenantId is still always
+    // req.user.tenantId, never anything from the query string.
+    expect(Subscription.findOne).toHaveBeenCalledWith({ tenantId: 'tenantA', status: SUBSCRIPTION_STATUS.ACTIVE });
+  });
+
+  it('resolves a genuinely-ACTIVE subscription over a newer PENDING renewal/upgrade row (regression test for the shadowing bug found in security review)', async () => {
+    // Simulates POST /api/billing/create-order having just created a new
+    // PENDING row for a tenant that is still genuinely ACTIVE and paid up —
+    // getCurrentSubscription's first query (status: ACTIVE) must find the
+    // real active row directly, never falling through to "most recent by
+    // createdAt" (which would incorrectly pick the newer PENDING row).
+    Subscription.findOne.mockImplementation((filter) => {
+      if (filter.status === SUBSCRIPTION_STATUS.ACTIVE) {
+        return mockSortable({ _id: 'subActive', status: SUBSCRIPTION_STATUS.ACTIVE, endDate: null, planId: 'planFull' });
+      }
+      // Only reached if the code incorrectly falls back to the "any status"
+      // query — would return the shadowing newer PENDING row.
+      return mockSortable({ _id: 'subPendingRenewal', status: SUBSCRIPTION_STATUS.PENDING, planId: 'planFull' });
+    });
+    Plan.findById.mockResolvedValue({
+      _id: 'planFull',
+      isActive: true,
+      features: [FEATURES.LEAD_MANAGEMENT, FEATURES.USER_MANAGEMENT],
+    });
+
+    const res = await request(buildApp({ _id: 'u1', tenantId: 'tenantA' }, FEATURES.LEAD_MANAGEMENT)).get(
+      '/protected'
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.subscriptionId).toBe('subActive');
   });
 });
