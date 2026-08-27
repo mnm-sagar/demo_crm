@@ -11,9 +11,16 @@ const initialState = {
   tenant: null,
   subscription: null,
   plan: null,
-  // Last known Razorpay order info ({ orderId, amount, currency, keyId }).
-  // Only ever populated right after register-company or create-order — the
-  // backend never returns this from GET /auth/me.
+  // Last known Razorpay order info ({ orderId, amount, currency, keyId }),
+  // plus the `planId` it was created for. Only ever populated right after
+  // register-company or create-order — the backend never returns this from
+  // GET /auth/me.
+  //
+  // `planId` is added client-side (the backend response carries only the
+  // four Razorpay fields) because PaymentPage must be able to tell whether
+  // the order it is holding is for the plan being bought. On a plan change
+  // the previous order is still in state but belongs to the OLD plan —
+  // paying with it would charge the wrong amount.
   order: null,
 };
 
@@ -94,7 +101,10 @@ export function AuthProvider({ children }) {
       tenant: payload.tenant ?? prev.tenant,
       subscription: payload.subscription ?? prev.subscription,
       plan: payload.plan ?? prev.plan,
-      order: payload.order !== undefined ? payload.order : prev.order,
+      order:
+        payload.order !== undefined
+          ? payload.order && { ...payload.order, planId: payload.plan?._id }
+          : prev.order,
     }));
   }, []);
 
@@ -135,8 +145,12 @@ export function AuthProvider({ children }) {
 
   const createOrder = useCallback(async (planId) => {
     const data = await billingApi.createOrder(planId);
-    setState((prev) => ({ ...prev, order: data.order }));
-    return data.order;
+    // Tag the order with the plan it was created for — see `order` in
+    // initialState. Without this a stale order from a previous plan is
+    // indistinguishable from a fresh one for the plan now being bought.
+    const order = { ...data.order, planId };
+    setState((prev) => ({ ...prev, order }));
+    return order;
   }, []);
 
   const logout = useCallback(async () => {

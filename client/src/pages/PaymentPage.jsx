@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { billingApi } from '../api/billing';
 import { loadRazorpayCheckout } from '../utils/loadRazorpay';
@@ -24,11 +24,34 @@ const TRUST_POINTS = [
  * (POST /api/billing/verify) before activating anything (CLAUDE.md §8).
  * This page's job is only to open Checkout and forward whatever Razorpay
  * hands back to that endpoint.
+ *
+ * Two entry paths land here:
+ *
+ *   1. Finishing onboarding — no router state. The plan is the tenant's own
+ *      (still PENDING) plan from context, and the order usually already
+ *      exists, created by register-company.
+ *   2. Changing plan — /pricing passes the chosen plan in router state. That
+ *      plan, NOT the tenant's current one, is what gets charged, and a fresh
+ *      order is created for it on arrival.
  */
 export default function PaymentPage() {
   const { user, plan, subscription, order, createOrder, refreshMe } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
+
+  // Present only on the change-plan path. Its presence — not a comparison
+  // against the current plan — is what marks this as a deliberate purchase,
+  // so renewing the same plan works exactly like switching to another one.
+  const selectedPlan = location.state?.plan || null;
+  const isPlanChange = Boolean(selectedPlan);
+  const targetPlan = selectedPlan || plan;
+
+  // The order in context may be left over from a different plan (or from
+  // registration). Paying with it would charge that plan's amount, so it is
+  // only usable when it was created for the plan on screen.
+  const orderMatchesTarget =
+    Boolean(order) && Boolean(targetPlan) && String(order.planId) === String(targetPlan._id);
 
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [payingWithRazorpay, setPayingWithRazorpay] = useState(false);
@@ -36,10 +59,28 @@ export default function PaymentPage() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (isSubscriptionActive(subscription)) {
+    // Onboarding only. On the change-plan path the caller HAS an active
+    // subscription by definition — bouncing them to the dashboard here is
+    // exactly what made an upgrade impossible to reach.
+    if (!isPlanChange && isSubscriptionActive(subscription)) {
       navigate('/dashboard', { replace: true });
     }
-  }, [subscription, navigate]);
+  }, [isPlanChange, subscription, navigate]);
+
+  // Arriving from /pricing, create the order straight away so the page opens
+  // on a "Pay ₹x" button rather than making the user click "create order"
+  // first — the point of routing here directly.
+  const autoOrderRequested = useRef(false);
+  useEffect(() => {
+    if (!isPlanChange || !targetPlan || orderMatchesTarget) return;
+    if (autoOrderRequested.current) return; // React 18 StrictMode runs effects twice in dev
+    autoOrderRequested.current = true;
+
+    setCreatingOrder(true);
+    createOrder(targetPlan._id)
+      .catch((err) => setError(err))
+      .finally(() => setCreatingOrder(false));
+  }, [isPlanChange, targetPlan, orderMatchesTarget, createOrder]);
 
   if (user && user.role !== ROLES.TENANT_OWNER) {
     return (
@@ -55,7 +96,7 @@ export default function PaymentPage() {
     setError(null);
     setCreatingOrder(true);
     try {
-      await createOrder(plan._id);
+      await createOrder(targetPlan._id);
     } catch (err) {
       setError(err);
     } finally {
@@ -74,7 +115,7 @@ export default function PaymentPage() {
         currency: order.currency,
         order_id: order.orderId,
         name: 'Warrgyizmorsch CRM',
-        description: plan ? `${plan.name} subscription` : 'Subscription',
+        description: targetPlan ? `${targetPlan.name} subscription` : 'Subscription',
         // Razorpay Checkout's own "Contact details" step otherwise makes the
         // payer type a mobile number by hand before it'll show payment
         // methods at all. Prefilling a validly-formatted Test Mode number
@@ -98,7 +139,9 @@ export default function PaymentPage() {
             await refreshMe();
             // Only fires after the BACKEND verified the signature — never
             // off Razorpay's client-side success alone (CLAUDE.md §8).
-            toast.success('Payment verified — your subscription is active');
+            toast.success(
+              isPlanChange ? `You're now on ${targetPlan.name}` : 'Payment verified — your subscription is active'
+            );
             navigate('/payment/success', { replace: true });
           } catch (err) {
             // INVALID_SIGNATURE (or any other verify failure) — the
@@ -120,30 +163,46 @@ export default function PaymentPage() {
     }
   }
 
+  const isRenewal = isPlanChange && targetPlan?._id === plan?._id;
+
   return (
-    <OnboardingLayout step="payment">
+    <OnboardingLayout step={isPlanChange ? null : 'payment'}>
       <div className="auth-card payment-card">
         <div className="payment-card-icon">
           <IconCreditCard size={26} strokeWidth={1.5} />
         </div>
-        <h1>Complete your payment</h1>
+        <h1>{isPlanChange ? (isRenewal ? 'Renew your plan' : 'Confirm your new plan') : 'Complete your payment'}</h1>
         <p className="muted payment-card-subtitle">
-          {plan ? `You're one step away from activating ${plan.name}.` : 'Loading your plan…'}
+          {!targetPlan
+            ? 'Loading your plan…'
+            : isRenewal
+              ? `Extend ${targetPlan.name} by another ${targetPlan.validityDays} days.`
+              : isPlanChange
+                ? `${targetPlan.name} activates as soon as your payment is verified.`
+                : `You're one step away from activating ${targetPlan.name}.`}
         </p>
 
-        {plan && (
+        {targetPlan && (
           <div className="payment-summary">
             <div className="payment-summary-row">
               <span>Plan</span>
-              <strong>{plan.name}</strong>
+              <strong>{targetPlan.name}</strong>
             </div>
+            {/* On a switch, name what is being replaced — the amount alone
+                doesn't make it obvious which plan you end up on. */}
+            {isPlanChange && !isRenewal && plan && (
+              <div className="payment-summary-row">
+                <span>Replaces</span>
+                <strong>{plan.name}</strong>
+              </div>
+            )}
             <div className="payment-summary-row">
               <span>Billing cycle</span>
-              <strong>{plan.validityDays} days</strong>
+              <strong>{targetPlan.validityDays} days</strong>
             </div>
             <div className="payment-summary-row payment-summary-total">
               <span>Total</span>
-              <strong>{formatMoney(plan.price, plan.currency)}</strong>
+              <strong>{formatMoney(targetPlan.price, targetPlan.currency)}</strong>
             </div>
           </div>
         )}
@@ -154,18 +213,23 @@ export default function PaymentPage() {
 
         {!verifying && (
           <>
-            {order ? (
+            {orderMatchesTarget ? (
               <Button block onClick={handlePay} loading={payingWithRazorpay}>
-                {payingWithRazorpay ? 'Waiting for Razorpay…' : `Pay ${formatMoney(plan?.price, plan?.currency)}`}
+                {payingWithRazorpay
+                  ? 'Waiting for Razorpay…'
+                  : `Pay ${formatMoney(targetPlan?.price, targetPlan?.currency)}`}
               </Button>
+            ) : creatingOrder ? (
+              <Spinner label="Preparing your payment…" />
             ) : (
               <>
                 <p className="muted small">
-                  A payment order hasn't been created yet (billing may have been briefly unavailable during
-                  registration).
+                  {isPlanChange
+                    ? "We couldn't prepare a payment order for this plan. Try again."
+                    : "A payment order hasn't been created yet (billing may have been briefly unavailable during registration)."}
                 </p>
-                <Button block onClick={handleCreateOrder} loading={creatingOrder} disabled={!plan}>
-                  Create payment order
+                <Button block onClick={handleCreateOrder} loading={creatingOrder} disabled={!targetPlan}>
+                  {isPlanChange ? 'Try again' : 'Create payment order'}
                 </Button>
               </>
             )}
@@ -184,6 +248,15 @@ export default function PaymentPage() {
         <p className="muted small payment-test-hint">
           Test Mode (India) — card 4012 8888 8888 1881, any future expiry, any CVV.
         </p>
+
+        {/* Without this a plan change is a dead end: the onboarding chrome has
+            no app navigation, and the tenant's existing subscription is still
+            perfectly usable if they change their mind. */}
+        {isPlanChange && (
+          <p className="muted small">
+            <Link to="/billing">← Cancel and keep my current plan</Link>
+          </p>
+        )}
       </div>
     </OnboardingLayout>
   );

@@ -46,7 +46,11 @@ export default function OnboardingLayout({ step, wide, children }) {
         )}
       </header>
 
-      <OnboardingSteps current={step} />
+      {/* A plan change reuses this chrome but is NOT the signup wizard — the
+          caller passes step={null} so the "Choose plan -> Your details ->
+          Payment -> Done" indicator is hidden rather than claiming a
+          "Your details" step that never happens. */}
+      {step && <OnboardingSteps current={step} />}
 
       <main className={wide ? 'onboarding-content onboarding-content-wide' : 'onboarding-content'}>{children}</main>
     </div>
