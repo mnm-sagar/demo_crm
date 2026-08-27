@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ErrorBanner from '../components/ErrorBanner';
+import FullPageSpinner from '../components/FullPageSpinner';
 import { IconCheck, IconLogoMark, IconShield } from '../components/icons';
 import { isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
@@ -13,11 +14,23 @@ const TRUST_POINTS = [
 ];
 
 export default function LoginPage() {
-  const { login } = useAuth();
+  const { login, isAuthenticated, isBootstrapping } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ email: '', password: '' });
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Already logged in (fresh login, or a restored session) — don't show the
+  // login form again, send them straight to their app home. "/" itself
+  // already knows how to route a logged-in visitor (Super Admin -> plans,
+  // everyone else -> dashboard), so redirecting here just reuses that
+  // instead of duplicating the role check.
+  if (isBootstrapping) {
+    return <FullPageSpinner />;
+  }
+  if (isAuthenticated) {
+    return <Navigate to="/" replace />;
+  }
 
   function handleChange(e) {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
