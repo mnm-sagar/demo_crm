@@ -499,4 +499,109 @@ describe('/api/admin/* — SUPER_ADMIN-only, never tenant-scoped', () => {
     expect(res.status).toBe(200);
     expect(res.body.data.activeSubscriptions).toBe(0);
   });
+
+  // GET /api/admin/payments — the platform-wide payment ledger. The Payments
+  // admin screen previously had no endpoint of its own and had to read one
+  // tenant's `payments` array off GET /api/admin/tenants/:id, so it could show
+  // nothing until a tenant was picked. These tests pin the corrected default:
+  // every tenant's payments unless a tenantId filter is explicitly passed.
+  function paymentDoc(fields) {
+    // The controller spreads .toObject() to attach `tenant` — real Mongoose
+    // documents have it, these plain mocks need it too.
+    return { ...fields, toObject: () => fields };
+  }
+
+  it('GET /api/admin/payments rejects a TENANT_OWNER with 403', async () => {
+    mockAuthenticatedUser(owner);
+    mockTenant();
+
+    const res = await request(app).get('/api/admin/payments').set('Authorization', `Bearer ${tokenFor(owner)}`);
+
+    expect(res.status).toBe(403);
+    expect(Payment.find).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/payments rejects a TENANT_USER with 403', async () => {
+    mockAuthenticatedUser(tenantUser);
+    mockTenant();
+
+    const res = await request(app).get('/api/admin/payments').set('Authorization', `Bearer ${tokenFor(tenantUser)}`);
+
+    expect(res.status).toBe(403);
+    expect(Payment.find).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/payments returns EVERY tenant\'s payments by default (unfiltered query) with each row\'s tenant name resolved', async () => {
+    mockAuthenticatedUser(superAdmin);
+    Payment.find.mockReturnValue(
+      makeListQuery([
+        paymentDoc({ _id: 'pay1', tenantId: 'tenantA', razorpayOrderId: 'order_A', amount: 1099, status: PAYMENT_STATUS.VERIFIED }),
+        paymentDoc({ _id: 'pay2', tenantId: 'tenantB', razorpayOrderId: 'order_B', amount: 499, status: PAYMENT_STATUS.CREATED }),
+      ])
+    );
+    Payment.countDocuments.mockResolvedValue(2);
+    Tenant.find.mockReturnValue({
+      select: jest.fn().mockResolvedValue([
+        { _id: 'tenantA', name: 'Acme' },
+        { _id: 'tenantB', name: 'Globex' },
+      ]),
+    });
+
+    const res = await request(app).get('/api/admin/payments').set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    // The point of the endpoint: no tenant filter unless one is asked for.
+    expect(Payment.find).toHaveBeenCalledWith({});
+    expect(Payment.countDocuments).toHaveBeenCalledWith({});
+    expect(res.body.data.payments.map((p) => p.tenant.name)).toEqual(['Acme', 'Globex']);
+    expect(res.body.data.pagination).toMatchObject({ page: 1, limit: 20, total: 2, pages: 1 });
+    // Proves resolveTenantContext is NOT in this chain, same pattern as the
+    // POST /api/admin/plans test above — a SUPER_ADMIN has tenantId: null.
+    expect(Tenant.findById).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/payments?tenantId= narrows the query to that tenant (filter, not tenant context)', async () => {
+    mockAuthenticatedUser(superAdmin);
+    Payment.find.mockReturnValue(
+      makeListQuery([paymentDoc({ _id: 'pay1', tenantId: '507f1f77bcf86cd799439011', razorpayOrderId: 'order_A', amount: 1099, status: PAYMENT_STATUS.VERIFIED })])
+    );
+    Payment.countDocuments.mockResolvedValue(1);
+    Tenant.find.mockReturnValue({
+      select: jest.fn().mockResolvedValue([{ _id: '507f1f77bcf86cd799439011', name: 'Acme' }]),
+    });
+
+    const res = await request(app)
+      .get('/api/admin/payments?tenantId=507f1f77bcf86cd799439011')
+      .set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    expect(Payment.find).toHaveBeenCalledWith({ tenantId: '507f1f77bcf86cd799439011' });
+    expect(res.body.data.payments).toHaveLength(1);
+  });
+
+  it('GET /api/admin/payments rejects a malformed tenantId with 422 before touching the DB', async () => {
+    mockAuthenticatedUser(superAdmin);
+
+    const res = await request(app)
+      .get('/api/admin/payments?tenantId=not-an-object-id')
+      .set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(422);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(Payment.find).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/payments leaves `tenant` null when a payment\'s tenant no longer exists', async () => {
+    mockAuthenticatedUser(superAdmin);
+    Payment.find.mockReturnValue(
+      makeListQuery([paymentDoc({ _id: 'pay1', tenantId: 'deletedTenant', razorpayOrderId: 'order_A', amount: 499, status: PAYMENT_STATUS.CREATED })])
+    );
+    Payment.countDocuments.mockResolvedValue(1);
+    Tenant.find.mockReturnValue({ select: jest.fn().mockResolvedValue([]) });
+
+    const res = await request(app).get('/api/admin/payments').set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.payments[0].tenant).toBeNull();
+  });
 });

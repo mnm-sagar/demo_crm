@@ -265,6 +265,18 @@ Tenants (Super Admin)
   GET    /api/admin/tenants             auth + requireRole(SUPER_ADMIN)
   GET    /api/admin/tenants/:id         auth + requireRole(SUPER_ADMIN)
   PATCH  /api/admin/tenants/:id/status  auth + requireRole(SUPER_ADMIN)
+  GET    /api/admin/payments            auth + requireRole(SUPER_ADMIN)
+                                         -> platform-wide payment ledger across
+                                         EVERY tenant, newest first, paginated;
+                                         optional ?tenantId= narrows it. The
+                                         admin Payments screen shows all rows by
+                                         default and uses the tenant dropdown
+                                         purely as a filter. The query-string
+                                         tenantId is a display filter, NOT tenant
+                                         context (see rule 6 below): the caller is
+                                         a SUPER_ADMIN with tenantId: null who is
+                                         already authorised to read every row it
+                                         can narrow to.
   GET    /api/admin/stats               auth + requireRole(SUPER_ADMIN)
                                          -> { totalTenants, totalUsers, activeSubscriptions }
                                          (multitenancy-security addition, per the

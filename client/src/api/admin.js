@@ -16,4 +16,10 @@ export const adminApi = {
   listTenants: (params) => api.get('/admin/tenants', { params }),
   getTenant: (id) => api.get(`/admin/tenants/${id}`),
   updateTenantStatus: (id, isActive) => api.patch(`/admin/tenants/${id}/status`, { isActive }),
+
+  // Platform-wide payment history across every tenant (GET /api/admin/payments
+  // — SUPER_ADMIN only), paginated and newest-first. `tenantId` is an optional
+  // filter; omit it for all tenants. Distinct from getTenant(id), which only
+  // carries that one tenant's most recent payments.
+  listPayments: (params) => api.get('/admin/payments', { params }),
 };

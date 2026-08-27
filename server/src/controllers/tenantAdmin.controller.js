@@ -118,4 +118,57 @@ const updateTenantStatus = catchAsync(async (req, res) => {
   sendSuccess(res, { data: { tenant } });
 });
 
-module.exports = { listTenants, getTenant, updateTenantStatus };
+/**
+ * GET /api/admin/payments — platform-wide payment history, newest first,
+ * across every tenant, with an OPTIONAL `?tenantId=` filter.
+ *
+ * The Payments admin screen used to have no such endpoint and so had to make
+ * the operator pick a tenant before it could show anything (it read the
+ * `payments` array off GET /api/admin/tenants/:id). That inverted the useful
+ * default: a Super Admin's first question is "what has the platform been
+ * paid?", not "what has tenant X paid?". This returns everything by default
+ * and treats the tenant as a filter on top.
+ *
+ * On the query-string `tenantId`: reading it here is deliberate and is NOT
+ * the forbidden pattern from CLAUDE.md §1. That rule protects tenant-owned
+ * routes, where tenant context must be derived from the authenticated user
+ * (JWT -> user -> user.tenantId). This route is platform-level: it is gated
+ * on requireRole(SUPER_ADMIN) alone, the caller has no tenantId to derive
+ * from, and they are already authorised to read every row this filter can
+ * narrow to. It can only ever shrink the caller's own result set, never
+ * widen it or reach into someone else's — see the file header.
+ */
+const listPayments = catchAsync(async (req, res) => {
+  const { page, limit, tenantId } = req.query;
+
+  const filter = tenantId ? { tenantId } : {};
+
+  const [payments, total] = await Promise.all([
+    Payment.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Payment.countDocuments(filter),
+  ]);
+
+  // One extra lookup for the whole page (not per row) so the unfiltered view
+  // can name the tenant each payment belongs to — an order id alone is
+  // meaningless once rows from every tenant are interleaved.
+  const tenantIds = [...new Set(payments.map((p) => p.tenantId.toString()))];
+  const tenants = await Tenant.find({ _id: { $in: tenantIds } }).select('name');
+  const tenantById = new Map(tenants.map((t) => [t._id.toString(), t]));
+
+  const rows = payments.map((payment) => ({
+    ...payment.toObject(),
+    tenant: tenantById.get(payment.tenantId.toString()) || null,
+  }));
+
+  sendSuccess(res, {
+    data: {
+      payments: rows,
+      pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) },
+    },
+  });
+});
+
+module.exports = { listTenants, getTenant, updateTenantStatus, listPayments };

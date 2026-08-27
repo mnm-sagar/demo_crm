@@ -31,4 +31,24 @@ const listPaymentsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).optional().default(20),
 });
 
-module.exports = { createOrderSchema, verifyPaymentSchema, listPaymentsQuerySchema };
+/**
+ * GET /api/admin/payments (Super Admin only) — platform-wide payment
+ * history. `tenantId` here is an OPTIONAL display filter, not tenant
+ * context: this route is role-gated to SUPER_ADMIN, who has no tenantId of
+ * their own and is already authorised to read every tenant's payments, so
+ * narrowing that set from the query string grants nothing. It is NOT the
+ * "tenantId from the client" pattern CLAUDE.md §1 forbids — no tenant-owned
+ * route resolves its scope from here; see controllers/tenantAdmin.controller.js.
+ */
+const adminListPaymentsQuerySchema = z.object({
+  page: z.coerce.number().int().positive().optional().default(1),
+  limit: z.coerce.number().int().positive().max(100).optional().default(20),
+  tenantId: objectIdString.optional(),
+});
+
+module.exports = {
+  createOrderSchema,
+  verifyPaymentSchema,
+  listPaymentsQuerySchema,
+  adminListPaymentsQuerySchema,
+};

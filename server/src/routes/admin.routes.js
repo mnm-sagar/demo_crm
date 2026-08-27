@@ -6,6 +6,7 @@ const requireRole = require('../middleware/requireRole');
 const { ROLES } = require('../utils/constants');
 const { createPlanSchema, updatePlanSchema, planStatusSchema } = require('../validators/plan.validator');
 const { listTenantsQuerySchema, tenantStatusSchema } = require('../validators/tenant.validator');
+const { adminListPaymentsQuerySchema } = require('../validators/billing.validator');
 const planAdminController = require('../controllers/planAdmin.controller');
 const tenantAdminController = require('../controllers/tenantAdmin.controller');
 const adminStatsController = require('../controllers/adminStats.controller');
@@ -38,6 +39,17 @@ router.patch(
   ...superAdminOnly,
   validate(tenantStatusSchema),
   tenantAdminController.updateTenantStatus
+);
+
+// Platform-wide payment history (all tenants by default, ?tenantId= to
+// filter). Lives beside the tenant routes because it reads the same
+// cross-tenant Payment data — see the controller for why the query-string
+// tenantId is safe on a SUPER_ADMIN-only route.
+router.get(
+  '/payments',
+  ...superAdminOnly,
+  validate(adminListPaymentsQuerySchema, 'query'),
+  tenantAdminController.listPayments
 );
 
 module.exports = router;
