@@ -33,14 +33,13 @@ request/response proof), see **[docs/QA_REPORT.md](docs/QA_REPORT.md)**.
 ## 2. Setup
 
 ```bash
-# 1. Install backend dependencies (root workspace covers server/)
+# 1. Install every dependency. server/ and client/ are both npm
+#    workspaces of this root package, so this one command covers both and
+#    puts everything in a single root node_modules/ — there is no
+#    per-package install step and no second lockfile.
 npm install
 
-# 2. Install frontend dependencies (client/ is not an npm workspace —
-#    install it separately)
-cd client && npm install && cd ..
-
-# 3. Configure the backend
+# 2. Configure the backend
 cp server/.env.example server/.env
 # then edit server/.env and fill in:
 #   MONGO_URI            (replica-set connection string, see §1)
@@ -49,7 +48,7 @@ cp server/.env.example server/.env
 #                          generate one)
 #   RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET   (Test Mode keys, see §1)
 
-# 4. Configure the frontend (optional — the default already matches
+# 3. Configure the frontend (optional — the default already matches
 #    the backend's default port)
 cp client/.env.example client/.env
 ```
@@ -62,7 +61,7 @@ configured outside of those.
 ## 3. Seed the database
 
 ```bash
-cd server && npm run seed
+npm run server:seed          # or: cd server && npm run seed
 ```
 
 Idempotent — safe to re-run. Creates (if not already present):
@@ -81,11 +80,16 @@ Two terminals:
 
 ```bash
 # Terminal 1 — backend, http://localhost:5050
-cd server && npm run dev      # or: node src/server.js
+npm run server:dev            # or: cd server && npm run dev
 
 # Terminal 2 — frontend, http://localhost:5173
-cd client && npm run dev
+npm run client:dev            # or: cd client && npm run dev
 ```
+
+Both are workspace passthroughs defined in the root `package.json`; run
+them from the repo root, or `cd` into the package and use its own script —
+either works, since the dependencies live in the shared root
+`node_modules/`.
 
 Confirm the backend and its DB connection are up:
 
@@ -115,10 +119,10 @@ Then open **http://localhost:5173**.
 ## 6. Running tests
 
 ```bash
-cd server && npm test
+npm run server:test          # or: cd server && npm test
 ```
 
-175/175 tests pass by default. Four integration suites
+268/268 tests pass by default. Four integration suites
 (`auth.integration.test.js`, `billing.integration.test.js`,
 `leads.integration.test.js`, `multitenancy.integration.test.js`) also
 contain real, assertion-bearing live-MongoDB tests that are gated behind
@@ -126,11 +130,11 @@ contain real, assertion-bearing live-MongoDB tests that are gated behind
 of a reachable external Mongo in CI):
 
 ```bash
-RUN_LIVE_DB_TESTS=1 npx jest tests/multitenancy.integration.test.js tests/leads.integration.test.js tests/billing.integration.test.js --verbose
+cd server && RUN_LIVE_DB_TESTS=1 npx jest tests/multitenancy.integration.test.js tests/leads.integration.test.js tests/billing.integration.test.js --verbose
 ```
 
 ```bash
-cd client && npm run build
+npm run client:build         # or: cd client && npm run build
 ```
 
 ## 7. Demo steps
