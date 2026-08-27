@@ -6,7 +6,7 @@ import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import { formatDateTime } from '../../utils/format';
-import { LEAD_STATUS } from '../../utils/constants';
+import { LEAD_STATUS, ROLES } from '../../utils/constants';
 import { useAuth } from '../../hooks/useAuth';
 
 const EDITABLE_FIELDS = ['name', 'email', 'phone', 'company', 'source', 'notes'];
@@ -16,6 +16,11 @@ export default function LeadDetailPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { refreshLeads } = useOutletContext() ?? {};
+  // Delete and reassignment are Owner-only server-side (ownerOnlyLeadAccess)
+  // — a Tenant User can only ever reach this drawer for a lead already
+  // assigned to them, and can edit its details/status but never delete or
+  // reassign it, so those controls are hidden rather than shown-then-403ing.
+  const isOwner = user?.role === ROLES.TENANT_OWNER;
 
   const [lead, setLead] = useState(null);
   const [form, setForm] = useState(null);
@@ -150,9 +155,11 @@ export default function LeadDetailPage() {
       subtitle={`Created ${formatDateTime(lead.createdAt)} · Updated ${formatDateTime(lead.updatedAt)}`}
       onClose={handleClose}
       headerActions={
-        <button type="button" className="danger" onClick={handleDelete}>
-          Delete
-        </button>
+        isOwner && (
+          <button type="button" className="danger" onClick={handleDelete}>
+            Delete
+          </button>
+        )
       }
     >
       <ErrorBanner error={deleteError} />
@@ -175,19 +182,25 @@ export default function LeadDetailPage() {
 
           <label>
             Assigned to
-            <select value={lead.assignedUserId || ''} onChange={handleAssignChange}>
-              <option value="">Unassigned</option>
-              {users ? (
-                users.map((u) => (
-                  <option key={u._id} value={u._id}>
-                    {u.name}
-                    {u._id === user?._id ? ' (me)' : ''}
-                  </option>
-                ))
-              ) : (
-                <option value={user?._id}>Me</option>
-              )}
-            </select>
+            {isOwner ? (
+              <select value={lead.assignedUserId || ''} onChange={handleAssignChange}>
+                <option value="">Unassigned</option>
+                {users ? (
+                  users.map((u) => (
+                    <option key={u._id} value={u._id}>
+                      {u.name}
+                      {u._id === user?._id ? ' (me)' : ''}
+                    </option>
+                  ))
+                ) : (
+                  <option value={user?._id}>Me</option>
+                )}
+              </select>
+            ) : (
+              // Reassignment is Owner-only server-side; a Tenant User can
+              // only ever be viewing a lead already assigned to themselves.
+              <input value="Me" disabled />
+            )}
           </label>
         </div>
       </div>

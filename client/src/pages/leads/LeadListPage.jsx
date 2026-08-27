@@ -7,11 +7,16 @@ import Spinner from '../../components/Spinner';
 import Pagination from '../../components/Pagination';
 import { IconInbox } from '../../components/icons';
 import { formatDate } from '../../utils/format';
-import { LEAD_STATUS } from '../../utils/constants';
+import { LEAD_STATUS, ROLES } from '../../utils/constants';
 import { useAuth } from '../../hooks/useAuth';
 
 export default function LeadListPage() {
   const { user } = useAuth();
+  // A Tenant Owner has full control of the tenant's leads; a Tenant User only
+  // ever works leads already assigned to them by the Owner (backend-enforced
+  // — see server/src/routes/leads.routes.js's ownerOnlyLeadAccess) and can
+  // never create one, so the create entry points are Owner-only here too.
+  const isOwner = user?.role === ROLES.TENANT_OWNER;
 
   const [leads, setLeads] = useState([]);
   const [pagination, setPagination] = useState(null);
@@ -76,9 +81,11 @@ export default function LeadListPage() {
     <div className="page">
       <div className="page-header">
         <h1>Leads</h1>
-        <Link to="/leads/new" className="button-link">
-          New Lead
-        </Link>
+        {isOwner && (
+          <Link to="/leads/new" className="button-link">
+            New Lead
+          </Link>
+        )}
       </div>
 
       <form className="filter-bar" onSubmit={handleSearchSubmit}>
@@ -136,8 +143,14 @@ export default function LeadListPage() {
                   <td colSpan={7} className="table-empty">
                     <div className="table-empty-inner">
                       <IconInbox size={26} />
-                      <p>{search || status || source ? 'No leads match these filters.' : 'No leads yet.'}</p>
-                      {!search && !status && !source && <Link to="/leads/new">Create your first lead</Link>}
+                      <p>
+                        {search || status || source
+                          ? 'No leads match these filters.'
+                          : isOwner
+                            ? 'No leads yet.'
+                            : 'No leads assigned to you yet.'}
+                      </p>
+                      {isOwner && !search && !status && !source && <Link to="/leads/new">Create your first lead</Link>}
                     </div>
                   </td>
                 </tr>
