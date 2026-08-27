@@ -22,10 +22,10 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().positive().default(5050),
   MONGO_URI: z
     .string({ required_error: 'MONGO_URI is required' })
-    .min(1, 'MONGO_URI is required (see .env.example)'),
+    .min(1, 'MONGO_URI is required (see server/.env.example)'),
   JWT_SECRET: z
     .string({ required_error: 'JWT_SECRET is required' })
-    .min(10, 'JWT_SECRET must be at least 10 characters (see .env.example)'),
+    .min(10, 'JWT_SECRET must be at least 10 characters (see server/.env.example)'),
   JWT_EXPIRES_IN: z.string().default('15m'),
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),

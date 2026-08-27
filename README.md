@@ -54,9 +54,9 @@ cp client/.env.example client/.env
 ```
 
 `server/.env` and `client/.env` are git-ignored — never commit them.
-See `.env.example` at the repo root, `server/.env.example`, and
-`client/.env.example` for every variable the app reads; nothing is
-configured outside of those.
+See `server/.env.example` and `client/.env.example` for every variable the
+app reads — those two are the only templates, and nothing is configured
+outside of them.
 
 ## 3. Seed the database
 

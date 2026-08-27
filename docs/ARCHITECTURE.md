@@ -146,7 +146,7 @@ tenant scope by reloading the User from the DB, so a forged/stale
 `tenantId` claim can never widen access (`authenticateJWT` verifies
 signature; `loadAuthenticatedUser` re-fetches the row; a mismatch
 between token `tokenVersion` and DB `tokenVersion` is rejected).
-`JWT_EXPIRES_IN=15m` (per `.env.example`) bounds the blast radius of a
+`JWT_EXPIRES_IN=15m` (per `server/.env.example`) bounds the blast radius of a
 leaked token; there is no refresh-token flow in scope (see
 [Ambiguities Resolved](#ambiguities-resolved) #1).
 
@@ -696,9 +696,10 @@ Notes on parallelization (matches WORKFLOW.md "Parallelization Rules"):
 7. **Password/secret hygiene across many agents.** With multiple
    specialist agents touching `.env`-adjacent code, there's risk of an
    agent hardcoding a Razorpay/JWT secret for convenience during
-   testing. Mitigation: `.env.example` stays the only committed template
-   (CLAUDE.md §16), and `security-review` explicitly checks for
-   committed secrets before sign-off (already in its attack list).
+   testing. Mitigation: `server/.env.example` and `client/.env.example`
+   stay the only committed templates, and `security-review` explicitly
+   checks for committed secrets before sign-off (already in its attack
+   list).
 
 ---
 
