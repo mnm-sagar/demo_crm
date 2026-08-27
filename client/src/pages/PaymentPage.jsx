@@ -64,7 +64,15 @@ export default function PaymentPage() {
   // a "pay again" screen for something already paid for.
   const isRenewal = isPlanChange && String(targetPlan?._id) === String(plan?._id);
 
+  // Set the instant a payment verifies, before navigating to the success
+  // screen. Without it the bounce below fires on the way out: refreshMe()
+  // makes the just-bought plan the CURRENT plan, which turns `isRenewal`
+  // true and the subscription active — so the guard would race the success
+  // navigation and could land the payer on the dashboard instead.
+  const paymentCompleted = useRef(false);
+
   useEffect(() => {
+    if (paymentCompleted.current) return;
     // A genuine plan CHANGE must not be bounced: the caller has an active
     // subscription by definition, and bouncing on that alone is exactly what
     // made an upgrade impossible to reach. Everything else — finishing
@@ -161,6 +169,9 @@ export default function PaymentPage() {
               razorpay_payment_id: response.razorpay_payment_id,
               razorpay_signature: response.razorpay_signature,
             });
+            // Before refreshMe(), which is what flips this page's own guard
+            // into thinking there is nothing left to pay for.
+            paymentCompleted.current = true;
             await refreshMe();
             // Only fires after the BACKEND verified the signature — never
             // off Razorpay's client-side success alone (CLAUDE.md §8).
