@@ -279,48 +279,43 @@ Billing
   GET    /api/billing/subscription      auth + resolveTenantContext (any tenant role)
   GET    /api/billing/payments          auth + requireRole(TENANT_OWNER)
 
-Tenant Users                            auth + resolveTenantContext + requireRole(TENANT_OWNER)
+Tenant Users                            auth + resolveTenantContext
+                                         + requireRole(TENANT_OWNER, TENANT_USER)
                                          + requireFeature(USER_MANAGEMENT)
-  GET    /api/users
-  POST   /api/users
-  GET    /api/users/:id
-  PATCH  /api/users/:id
-  PATCH  /api/users/:id/status
-  DELETE /api/users/:id
+                                         + requirePermission(<per route, below>)
+                                         (see Ambiguities Resolved #5 revised.
+                                         TENANT_OWNER always passes the
+                                         permission step unconditionally; a
+                                         TENANT_USER needs the specific
+                                         permission granted to them)
+  GET    /api/users                       USERS_READ
+  POST   /api/users                       USERS_CREATE
+  GET    /api/users/:id                   USERS_READ
+  PATCH  /api/users/:id                   USERS_UPDATE
+  PATCH  /api/users/:id/status            USERS_UPDATE
+  DELETE /api/users/:id                   USERS_DELETE
 
-Leads — two chains (leads agent, see Ambiguities Resolved #7 revised):
+Leads — one base chain + a per-route permission:
 
-  leadAccess (list/get/edit/status, both roles)
                                          auth + resolveTenantContext
                                          + requireRole(TENANT_OWNER, TENANT_USER)
                                          + requireFeature(LEAD_MANAGEMENT)
-                                         + requirePermission(MANAGE_LEADS)
-                                         (multitenancy-security addition — see
-                                         Ambiguities Resolved #5. TENANT_OWNER
-                                         always passes; a TENANT_USER needs
-                                         MANAGE_LEADS in its own permissions
-                                         array. On top of this, the controller
-                                         additionally scopes every query for a
-                                         TENANT_USER to
-                                         assignedUserId === req.user._id —
-                                         they only ever see/edit leads the
-                                         Owner assigned to them)
-  GET    /api/leads
-  GET    /api/leads/:id
-  PATCH  /api/leads/:id
-  PATCH  /api/leads/:id/status
+                                         + requirePermission(<per route, below>)
+  GET    /api/leads                       LEADS_READ
+  POST   /api/leads                       LEADS_CREATE
+  GET    /api/leads/:id                   LEADS_READ
+  PATCH  /api/leads/:id                   LEADS_UPDATE
+  DELETE /api/leads/:id                   LEADS_DELETE
+  PATCH  /api/leads/:id/assignment        LEADS_ASSIGN
+  PATCH  /api/leads/:id/status            LEADS_UPDATE
 
-  ownerOnlyLeadAccess (create/delete/assignment, TENANT_OWNER only)
-                                         auth + resolveTenantContext
-                                         + requireRole(TENANT_OWNER)
-                                         + requireFeature(LEAD_MANAGEMENT)
-                                         (no requirePermission step — a
-                                         TENANT_USER is rejected 403 FORBIDDEN
-                                         by requireRole before reaching it,
-                                         regardless of MANAGE_LEADS)
-  POST   /api/leads
-  DELETE /api/leads/:id
-  PATCH  /api/leads/:id/assignment
+  On top of the operation gate above, leads.controller.js applies a ROW
+  scope to every handler (list/get/edit/status/delete/assignment):
+    TENANT_OWNER                    -> whole tenant
+    TENANT_USER + LEADS_READ_ALL    -> whole tenant
+    TENANT_USER without it          -> assignedUserId === req.user._id
+  merged into the SAME atomic tenant-scoped query as the tenantId check.
+  See Ambiguities Resolved #7 revised.
 ```
 
 ---
@@ -334,13 +329,13 @@ Leads — two chains (leads agent, see Ambiguities Resolved #7 revised):
 
 /dashboard                  ProtectedRoute
 
-/leads                      ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT)
-/leads/new                  ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT)
-/leads/:id                  ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT)
+/leads                      ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT, LEADS_READ)
+/leads/new                  ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT, LEADS_CREATE)
+/leads/:id                  ProtectedRoute + FeatureRoute(LEAD_MANAGEMENT, LEADS_READ)
 
-/users                      ProtectedRoute + RoleRoute(TENANT_OWNER) + FeatureRoute(USER_MANAGEMENT)
-/users/new                  same
-/users/:id                  same
+/users                      ProtectedRoute + FeatureRoute(USER_MANAGEMENT, USERS_READ)
+/users/new                  ProtectedRoute + FeatureRoute(USER_MANAGEMENT, USERS_CREATE)
+/users/:id                  ProtectedRoute + FeatureRoute(USER_MANAGEMENT, USERS_READ)
 
 /admin/plans                ProtectedRoute + RoleRoute(SUPER_ADMIN)
 /admin/tenants               ProtectedRoute + RoleRoute(SUPER_ADMIN)
@@ -352,6 +347,15 @@ route they hide is independently enforced by backend middleware. A
 locked-module UI state (e.g. "Users" greyed out for a Lead Management
 tenant) is derived from `GET /api/auth/me`'s subscription/plan summary,
 not from client-side guessing.
+
+Note `/users` is no longer `RoleRoute(TENANT_OWNER)`: an Owner can now
+grant `USERS_*` permissions to a `TENANT_USER` (§8 #5 revised), so the
+guard is the per-user permission, not the role. The permission checks
+here mirror the backend's route→permission map above via
+`utils/format.js`'s `hasPermission` (a `TENANT_OWNER` always passes) —
+UX only, and per-action controls (a hidden "Delete" button) follow the
+same map. The frontend owns the permission checkbox matrix itself,
+rendered from the mirrored `PERMISSION_GROUPS` constant.
 
 ---
 
@@ -400,25 +404,74 @@ criterion. No new requirements are introduced.
    for forward-compatibility but do not build a permissions engine —
    role (`SUPER_ADMIN`/`TENANT_OWNER`/`TENANT_USER`) plus
    `requireFeature` are the sole authorization axes in scope, per "do
-   not over-engineer" (§0).~~ **Revised by multitenancy-security**: the
-   original assignment brief (not just CLAUDE.md's summary of it)
-   explicitly requires "Role/permission-based authorization middleware"
-   and lets a Tenant Owner "assign allowed roles/permissions" to tenant
-   users, so this field is no longer speculative. A minimal
-   `requirePermission(permission)` middleware
-   (`middleware/requirePermission.js`) now runs after `requireFeature` on
-   the Leads chain only (`PERMISSIONS.MANAGE_LEADS` —
-   `utils/constants.js`): `TENANT_OWNER` always passes unconditionally
-   (the owner IS the account); `TENANT_USER` passes only if its
-   `permissions` array includes the permission, else `403
-   PERMISSION_DENIED`. It is strictly a per-user *narrowing* layer under
-   the existing plan-level `requireFeature` gate — it can never grant a
-   `TENANT_USER` something their tenant's plan doesn't already include,
-   and User Management stays `TENANT_OWNER`-only exactly as before (that
-   decision is unchanged). `POST /api/users` defaults `permissions` to
-   `[MANAGE_LEADS]` when omitted (preserves pre-existing behavior); a live
-   one-off backfill set the same default on every pre-existing
-   `TENANT_USER` row that had `permissions: []`.
+   not over-engineer" (§0).~~ ~~**Revised by multitenancy-security**: a
+   minimal single `MANAGE_LEADS` permission gating the Leads chain only;
+   User Management stays `TENANT_OWNER`-only.~~ **Revised again, per
+   direct confirmation with the requester — module-wise CRUD permission
+   matrix.** The original assignment brief (not just CLAUDE.md's summary
+   of it) explicitly requires "Role/permission-based authorization
+   middleware" and lets a Tenant Owner "assign allowed
+   roles/permissions" to tenant users. A single coarse module toggle
+   does not express that; the model is now one permission per
+   (module, action) pair (`utils/constants.js`):
+
+   ```text
+   LEAD_MANAGEMENT   LEADS_READ  LEADS_CREATE  LEADS_UPDATE
+                     LEADS_DELETE  LEADS_ASSIGN  LEADS_READ_ALL
+   USER_MANAGEMENT   USERS_READ  USERS_CREATE  USERS_UPDATE  USERS_DELETE
+   ```
+
+   `PERMISSION_GROUPS` (same file) exports these grouped by module, with
+   a `module` key matching a `FEATURES` value, so the frontend can render
+   a checkbox matrix without hardcoding anything — mirrored in
+   `client/src/utils/constants.js` exactly as `ROLES`/`FEATURES` already
+   are. No new endpoint was added for it: mirroring a constant is the
+   established pattern here, and the values are already returned per-user
+   on `GET /api/auth/me`.
+
+   Enforcement layering (unchanged in principle, and the reason a
+   permission is never an escalation vector):
+   `requireFeature` (plan-level) always runs FIRST, then
+   `requirePermission` (user-level) per route. A permission can only ever
+   *narrow* a `TENANT_USER` within what the tenant's plan already
+   includes — granting `USERS_CREATE` to a Lead-Management-only tenant's
+   user still yields `403 FEATURE_NOT_AVAILABLE`. `TENANT_OWNER` bypasses
+   `requirePermission` entirely and unconditionally.
+   `middleware/requirePermission.js` itself did not change: it is generic
+   and takes whichever permission a route names.
+
+   Consequences of the redesign:
+   - **User Management is no longer `TENANT_OWNER`-only.** The role gate
+     widened to both tenant roles so an Owner can delegate individual
+     operations; an ungranted `TENANT_USER` is now rejected `403
+     PERMISSION_DENIED` at `requirePermission` instead of `403 FORBIDDEN`
+     at `requireRole` — equally before any controller logic runs.
+   - **`POST`/`DELETE`/`PATCH .../assignment` on Leads are no longer
+     role-gated** for the same reason (see #7 revised).
+   - **Only a `TENANT_OWNER` may set or modify the `permissions` field**,
+     on create or update (`users.controller.js`'s
+     `assertPermissionsGrantAllowed`, `403 PERMISSION_GRANT_DENIED`).
+     This is the self-escalation boundary: `PATCH /api/users/:id` is now
+     reachable by a `TENANT_USER` holding `USERS_UPDATE` **for their own
+     id**, so without it they could grant themselves the whole matrix.
+     It is an explicit rejection rather than a silent strip, so the
+     attempt is auditable; it fires before the target lookup, so the
+     response is identical whatever id is named. `createUser` still
+     hardcodes `role: TENANT_USER` (the validator has no `role` field),
+     so a granted user can never mint an owner or a Super Admin, and
+     `assertNotOwner` still protects the owner account on
+     PATCH/status/DELETE.
+   - **`POST /api/users` defaults `permissions` to
+     `[LEADS_READ, LEADS_UPDATE]`** when omitted
+     (`DEFAULT_TENANT_USER_PERMISSIONS`) — least privilege, and exactly
+     the effective behavior of the superseded `MANAGE_LEADS`. An explicit
+     array, including `[]`, is respected verbatim. Unknown permission
+     strings are `422` at validation, never silently stored.
+   - **Live data was backfilled** (one-off, not migration
+     infrastructure): `['MANAGE_LEADS'] -> ['LEADS_READ','LEADS_UPDATE']`
+     — 15 documents modified, all `TENANT_USER`; the 57 rows already
+     holding `[]` were left untouched. `MANAGE_LEADS` no longer exists as
+     a constant and no longer validates.
 
 6. **Is `User.email` unique per-tenant or globally?** §9's `/login` takes
    no tenant selector, implying one global identity space. Resolution:
@@ -430,35 +483,48 @@ criterion. No new requirements are introduced.
    `tenantId` — adding an "assigned-to-me" visibility restriction would
    be inventing a requirement not in the acceptance criteria.~~
    **Revised by the leads agent, per direct confirmation with the
-   requester**: that reading was wrong. The intended model is that a
-   `TENANT_OWNER` manages the whole tenant's leads (full control — list
-   all, create, view/edit/delete any, assign/reassign any, change status
-   of any), while a `TENANT_USER` (even with `MANAGE_LEADS`) only ever
-   sees and works leads the Owner has assigned to them:
-   - `GET /api/leads` — scoped to `assignedUserId === req.user._id` in
-     addition to `tenantId`; leads assigned to someone else, or
-     unassigned, never appear.
-   - `GET /api/leads/:id`, `PATCH /api/leads/:id`,
-     `PATCH /api/leads/:id/status` — same `assignedUserId` scoping,
-     applied atomically alongside the `tenantId` check in a single Mongo
-     query (`utils/tenantScope.js`'s `extraFilter` parameter). A lead
-     that exists but isn't assigned to the caller is `404
-     LEAD_NOT_FOUND` — indistinguishable from "doesn't exist" or
-     "belongs to another tenant", the same pattern used everywhere else
-     in this codebase to avoid leaking existence.
-   - `POST /api/leads`, `DELETE /api/leads/:id`,
-     `PATCH /api/leads/:id/assignment` — blocked entirely for
-     `TENANT_USER`: these three routes run on a separate
-     `ownerOnlyLeadAccess` chain (`requireRole(TENANT_OWNER)` only, no
-     `requirePermission` step), so a `TENANT_USER` gets `403 FORBIDDEN`
-     before any permission/controller logic runs, regardless of whether
-     they have `MANAGE_LEADS`.
+   requester**: that reading was wrong. A `TENANT_USER` only ever sees
+   and works leads the Owner has assigned to them.
 
-   A `TENANT_USER` without `MANAGE_LEADS` still gets `403
-   PERMISSION_DENIED` on every leads route exactly as `requirePermission`
-   already enforced (§8 #5, unchanged) — the `assignedUserId` scoping
-   above is a separate, additional restriction layered on top of that,
-   for the routes a `TENANT_USER` can reach at all.
+   **Revised again alongside #5 (module-wise CRUD matrix).** The
+   restriction stands, but the two axes are now cleanly separated:
+
+   - **Operation axis** (`requirePermission`, per route): which of
+     read/create/update/delete/assign a caller may perform at all.
+     Create/delete/assignment are NO LONGER role-gated — they are
+     permission-gated, so an Owner can delegate them. An ungranted
+     `TENANT_USER` gets `403 PERMISSION_DENIED` instead of the previous
+     `403 FORBIDDEN`; both reject before any controller logic runs.
+   - **Row axis** (`leads.controller.js`'s `assignedToSelfFilter`): which
+     rows those operations may touch.
+     `TENANT_OWNER` -> whole tenant.
+     `TENANT_USER` with `LEADS_READ_ALL` -> whole tenant.
+     `TENANT_USER` without it -> `assignedUserId === req.user._id`.
+
+   The row scope is **not** limited to reads despite the permission's
+   name — it is threaded into *every* handler, `deleteLead` and
+   `assignLead` included (both previously needed no scope because they
+   were owner-only). So `LEADS_DELETE` without `LEADS_READ_ALL` means
+   "may delete leads assigned to me", not "may delete any lead in the
+   tenant"; likewise `LEADS_ASSIGN` cannot be used to quietly reassign a
+   teammate's lead to yourself (which would otherwise be a self-widening
+   loop into read/update/delete on it). Every scope is merged into the
+   SAME atomic Mongo query as the `tenantId` check
+   (`utils/tenantScope.js`'s `extraFilter` parameter) — never a
+   read-then-reject. A row outside the caller's scope is `404
+   LEAD_NOT_FOUND`, indistinguishable from "doesn't exist" and from
+   "belongs to another tenant".
+
+   `LEADS_READ_ALL` widens **within one tenant only**: the `tenantId`
+   clause is unconditional in every query and is never derived from the
+   caller's permissions. A Tenant B user holding every permission in the
+   matrix still gets `404` on every Tenant A id (covered by
+   `tests/leads.integration.test.js`'s hostile suite).
+
+   `POST /api/leads` creates the lead UNASSIGNED (`createLeadSchema` has
+   no `assignedUserId`), so a `TENANT_USER` with `LEADS_CREATE` but not
+   `LEADS_READ_ALL` does not see the lead they just created until someone
+   with `LEADS_ASSIGN` assigns it to them — creating is not owning.
 
 8. **Subscription expiry detection.** No cron/scheduler is specified.
    Resolution: lazy evaluation — `requireFeature` and

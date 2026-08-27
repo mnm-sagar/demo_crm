@@ -1,24 +1,33 @@
 import { useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { usersApi } from '../../api/users';
+import { useAuth } from '../../hooks/useAuth';
 import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
-import { PERMISSIONS } from '../../utils/constants';
+import PermissionMatrix from '../../components/PermissionMatrix';
+import { DEFAULT_TENANT_USER_PERMISSIONS, ROLES } from '../../utils/constants';
 
 // POST /api/users always creates a TENANT_USER — there is no role field to
 // send (see server/src/validators/user.validator.js); this form matches
 // that exactly.
 //
-// `canManageLeads` defaults to checked, matching the backend's own
-// default-on-omit behavior (POST /api/users defaults `permissions` to
-// [MANAGE_LEADS] when the field is omitted) — but the payload always sends
-// `permissions` explicitly (never omits it) so what the checkbox shows and
-// what actually gets saved can never drift apart.
+// `permissions` pre-selects DEFAULT_TENANT_USER_PERMISSIONS, mirroring the
+// backend's own default-on-omit — but the payload sends the array explicitly
+// (never omits it) so what the matrix shows and what actually gets saved can
+// never drift apart.
+//
+// ONLY a TENANT_OWNER may send `permissions` at all: the backend rejects the
+// whole request with 403 PERMISSION_GRANT_DENIED otherwise (the
+// self-escalation guard — a TENANT_USER granted USERS_CREATE must not be
+// able to mint a fully-privileged peer). So a non-owner creator omits the
+// field entirely and the new user gets the server-side default.
 export default function UserNewPage() {
   const navigate = useNavigate();
+  const { user, plan } = useAuth();
   const { refreshUsers } = useOutletContext() ?? {};
+  const isOwner = user?.role === ROLES.TENANT_OWNER;
   const [form, setForm] = useState({ name: '', email: '', password: '' });
-  const [canManageLeads, setCanManageLeads] = useState(true);
+  const [permissions, setPermissions] = useState([...DEFAULT_TENANT_USER_PERMISSIONS]);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -35,10 +44,7 @@ export default function UserNewPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await usersApi.create({
-        ...form,
-        permissions: canManageLeads ? [PERMISSIONS.MANAGE_LEADS] : [],
-      });
+      await usersApi.create(isOwner ? { ...form, permissions } : { ...form });
       refreshUsers?.();
       navigate('/users', { replace: true });
     } catch (err) {
@@ -71,17 +77,14 @@ export default function UserNewPage() {
             onChange={handleChange}
           />
         </label>
-        <fieldset>
-          <legend>Access</legend>
-          <label className="checkbox-option">
-            <input
-              type="checkbox"
-              checked={canManageLeads}
-              onChange={(e) => setCanManageLeads(e.target.checked)}
-            />
-            Can manage leads
-          </label>
-        </fieldset>
+        {isOwner ? (
+          <PermissionMatrix value={permissions} onChange={setPermissions} plan={plan} />
+        ) : (
+          <p className="muted small">
+            The new user will get the default access (view and edit their assigned leads). Only the tenant owner can
+            change permissions.
+          </p>
+        )}
         <div className="form-actions">
           <button type="submit" disabled={submitting}>
             {submitting ? 'Creating…' : 'Create User'}

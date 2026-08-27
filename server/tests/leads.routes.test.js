@@ -1,27 +1,31 @@
 /**
  * Fast, no-DB integration test for the FULL /api/leads middleware chain
- * wired in routes/leads.routes.js — two chains:
- *   leadAccess (list/get/edit/status, both roles):
- *     authenticate + resolveTenantContext
- *     + requireRole(TENANT_OWNER, TENANT_USER) + requireFeature(LEAD_MANAGEMENT)
- *     + requirePermission(MANAGE_LEADS) + validate + controller
- *   ownerOnlyLeadAccess (create/delete/assignment, TENANT_OWNER only):
- *     authenticate + resolveTenantContext
- *     + requireRole(TENANT_OWNER) + requireFeature(LEAD_MANAGEMENT)
- *     + validate + controller
+ * wired in routes/leads.routes.js — one shared base chain plus a per-route
+ * permission (module-wise CRUD matrix):
+ *   authenticate + resolveTenantContext
+ *   + requireRole(TENANT_OWNER, TENANT_USER) + requireFeature(LEAD_MANAGEMENT)
+ *   + requirePermission(LEADS_READ | LEADS_CREATE | LEADS_UPDATE |
+ *                       LEADS_DELETE | LEADS_ASSIGN)
+ *   + validate + controller
  *
  * All models are mocked (Lead/User/Tenant/Subscription/Plan) so this proves
- * the WIRING/ORDER/VALIDATION is correct — both tenant roles can reach
- * list/get/edit/status leads, a missing LEAD_MANAGEMENT feature is
- * rejected, a TENANT_USER missing the MANAGE_LEADS permission is rejected
- * even with an active plan, a TENANT_USER is blocked entirely (403
- * FORBIDDEN) from create/delete/assignment regardless of MANAGE_LEADS, a
- * TENANT_USER's list/get/edit/status is additionally scoped to
- * assignedUserId === their own id, tenantId is always req.user.tenantId,
- * assignment re-verifies the target user's tenant at write time — without
- * needing a live Mongo. See tests/leads.integration.test.js for the same
- * behavior (plus the CLAUDE.md §14 cross-tenant hostile-test suite)
- * exercised against real Mongo data (RUN_LIVE_DB_TESTS=1 gated, per
+ * the WIRING/ORDER/VALIDATION is correct without needing a live Mongo:
+ *   - both tenant roles can reach every route the plan + their permissions
+ *     allow (create/delete/assignment are no longer role-gated — an Owner
+ *     can now GRANT them to a TENANT_USER);
+ *   - a missing LEAD_MANAGEMENT feature is rejected before any permission is
+ *     consulted, so a granted permission can never buy plan access;
+ *   - each route enforces its OWN specific permission — holding LEADS_READ
+ *     is 403 PERMISSION_DENIED on DELETE, and so on across the matrix;
+ *   - the row scope (assignedUserId === self) applies to a TENANT_USER on
+ *     EVERY route including delete and assignment, and LEADS_READ_ALL lifts
+ *     it to the whole tenant (never across tenants);
+ *   - tenantId is always req.user.tenantId;
+ *   - assignment re-verifies the target user's tenant at write time.
+ *
+ * See tests/leads.integration.test.js for the same behavior (plus the
+ * CLAUDE.md §14 cross-tenant hostile-test suite) exercised against real
+ * Mongo data (RUN_LIVE_DB_TESTS=1 gated, per
  * tests/multitenancy.integration.test.js's documented pattern).
  */
 const request = require('supertest');
@@ -95,29 +99,42 @@ function mockUserManagementOnlySubscription() {
 // passes it unconditionally), so it deliberately carries no permissions field
 // here — proving that omission doesn't matter for an owner.
 const owner = { _id: 'owner1', role: ROLES.TENANT_OWNER, tenantId: 'tenantA', isActive: true, tokenVersion: 0 };
-// Has MANAGE_LEADS — represents the backfilled/default case (see
-// controllers/users.controller.js's createUser default and
-// multitenancy-security's live-data backfill) so every pre-existing test
-// below that exercises a TENANT_USER's leads access keeps its original
-// meaning unchanged.
-const teamMember = {
-  _id: 'user1',
-  role: ROLES.TENANT_USER,
-  tenantId: 'tenantA',
-  isActive: true,
-  tokenVersion: 0,
-  permissions: [PERMISSIONS.MANAGE_LEADS],
-};
-// Same tenant/plan access as teamMember, but explicitly lacks MANAGE_LEADS —
-// used by the requirePermission wiring tests below.
-const restrictedTeamMember = {
-  _id: 'user2',
-  role: ROLES.TENANT_USER,
-  tenantId: 'tenantA',
-  isActive: true,
-  tokenVersion: 0,
-  permissions: [],
-};
+
+function tenantUser(_id, permissions) {
+  return { _id, role: ROLES.TENANT_USER, tenantId: 'tenantA', isActive: true, tokenVersion: 0, permissions };
+}
+
+// Fully granted on the Leads module EXCEPT LEADS_READ_ALL — the row scope
+// (assignedUserId === self) therefore still applies to every one of their
+// operations, which is what the scoping suites below exercise. This is the
+// interesting fixture: it proves the operation axis and the row axis are
+// independent.
+const teamMember = tenantUser('user1', [
+  PERMISSIONS.LEADS_READ,
+  PERMISSIONS.LEADS_CREATE,
+  PERMISSIONS.LEADS_UPDATE,
+  PERMISSIONS.LEADS_DELETE,
+  PERMISSIONS.LEADS_ASSIGN,
+]);
+// Same tenant/plan access, but no leads permissions at all — every route
+// must be 403 PERMISSION_DENIED.
+const restrictedTeamMember = tenantUser('user2', []);
+// The least-privilege default a new TENANT_USER gets from POST /api/users
+// when `permissions` is omitted, and what the live backfill mapped the old
+// `['MANAGE_LEADS']` onto: read + update, no create/delete/assign.
+const readUpdateMember = tenantUser('user3', [PERMISSIONS.LEADS_READ, PERMISSIONS.LEADS_UPDATE]);
+// Read-only, but tenant-wide: LEADS_READ_ALL lifts the assigned-to-self row
+// scope without granting any additional operation.
+const readAllMember = tenantUser('user4', [PERMISSIONS.LEADS_READ, PERMISSIONS.LEADS_READ_ALL]);
+// Everything teamMember has, plus LEADS_READ_ALL — proves the row scope
+// lifts for writes (delete/assign) too, not just reads.
+const readAllPowerMember = tenantUser('user5', [
+  PERMISSIONS.LEADS_READ,
+  PERMISSIONS.LEADS_UPDATE,
+  PERMISSIONS.LEADS_DELETE,
+  PERMISSIONS.LEADS_ASSIGN,
+  PERMISSIONS.LEADS_READ_ALL,
+]);
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -149,7 +166,7 @@ describe('GET /api/leads — middleware chain', () => {
     expect(res.body.code).toBe('FEATURE_NOT_AVAILABLE');
   });
 
-  it('rejects a TENANT_USER without MANAGE_LEADS with 403 PERMISSION_DENIED, even with an active Full CRM subscription (requireFeature passes, requirePermission still rejects)', async () => {
+  it('rejects a TENANT_USER without LEADS_READ with 403 PERMISSION_DENIED, even with an active Full CRM subscription (requireFeature passes, requirePermission still rejects)', async () => {
     mockAuthenticatedUser(restrictedTeamMember);
     mockTenant();
     // Full CRM plan (LEAD_MANAGEMENT + USER_MANAGEMENT) — proves the
@@ -565,7 +582,7 @@ describe('PATCH /api/leads/:id/status', () => {
   });
 });
 
-describe('TENANT_USER assigned-to-self scoping (list/get/edit/status)', () => {
+describe('TENANT_USER assigned-to-self row scoping, without LEADS_READ_ALL (list/get/edit/status)', () => {
   it('GET /:id scopes the atomic lookup to {_id, tenantId, assignedUserId: self}', async () => {
     mockAuthenticatedUser(teamMember);
     mockTenant();
@@ -660,68 +677,304 @@ describe('TENANT_USER assigned-to-self scoping (list/get/edit/status)', () => {
   });
 });
 
-describe('TENANT_USER is blocked entirely from create/delete/assignment (403 FORBIDDEN, regardless of MANAGE_LEADS)', () => {
-  it('POST /api/leads → 403 FORBIDDEN, Lead.create never called', async () => {
-    mockAuthenticatedUser(teamMember); // has MANAGE_LEADS
+/**
+ * The core of the module-wise CRUD redesign: every leads route enforces its
+ * OWN permission, so a grant is never module-wide by accident. Each case
+ * authenticates a TENANT_USER who holds every leads permission EXCEPT the
+ * one the route under test requires, and asserts 403 PERMISSION_DENIED with
+ * no DB call — proving the rejection came from requirePermission and not
+ * from a downstream 404/validation coincidence.
+ */
+describe('per-route permission enforcement (each route requires its own specific permission)', () => {
+  const ID = '507f1f77bcf86cd799439011';
+  const ALL_LEADS = [
+    PERMISSIONS.LEADS_READ,
+    PERMISSIONS.LEADS_CREATE,
+    PERMISSIONS.LEADS_UPDATE,
+    PERMISSIONS.LEADS_DELETE,
+    PERMISSIONS.LEADS_ASSIGN,
+  ];
+
+  /** @returns a TENANT_USER holding every leads permission except `missing`. */
+  function withoutPermission(missing) {
+    return tenantUser('userX', ALL_LEADS.filter((p) => p !== missing));
+  }
+
+  function sendFor(route, token) {
+    switch (route) {
+      case 'list':
+        return request(app).get('/api/leads').set('Authorization', token);
+      case 'create':
+        return request(app).post('/api/leads').set('Authorization', token).send({ name: 'X' });
+      case 'get':
+        return request(app).get(`/api/leads/${ID}`).set('Authorization', token);
+      case 'update':
+        return request(app).patch(`/api/leads/${ID}`).set('Authorization', token).send({ name: 'X' });
+      case 'delete':
+        return request(app).delete(`/api/leads/${ID}`).set('Authorization', token);
+      case 'assign':
+        return request(app).patch(`/api/leads/${ID}/assignment`).set('Authorization', token).send({ assignedUserId: null });
+      case 'status':
+        return request(app).patch(`/api/leads/${ID}/status`).set('Authorization', token).send({ status: LEAD_STATUS.QUALIFIED });
+      default:
+        throw new Error(`unknown route ${route}`);
+    }
+  }
+
+  const cases = [
+    ['GET    /api/leads', 'list', PERMISSIONS.LEADS_READ],
+    ['POST   /api/leads', 'create', PERMISSIONS.LEADS_CREATE],
+    ['GET    /api/leads/:id', 'get', PERMISSIONS.LEADS_READ],
+    ['PATCH  /api/leads/:id', 'update', PERMISSIONS.LEADS_UPDATE],
+    ['DELETE /api/leads/:id', 'delete', PERMISSIONS.LEADS_DELETE],
+    ['PATCH  /api/leads/:id/assignment', 'assign', PERMISSIONS.LEADS_ASSIGN],
+    ['PATCH  /api/leads/:id/status', 'status', PERMISSIONS.LEADS_UPDATE],
+  ];
+
+  it.each(cases)('%s requires %s — a TENANT_USER holding every OTHER leads permission is 403 PERMISSION_DENIED, and no query runs', async (_label, route, permission) => {
+    const user = withoutPermission(permission);
+    mockAuthenticatedUser(user);
     mockTenant();
     mockLeadManagementSubscription();
 
-    const res = await request(app)
-      .post('/api/leads')
-      .set('Authorization', `Bearer ${tokenFor(teamMember)}`)
-      .send({ name: 'Attempted Create' });
+    const res = await sendFor(route, `Bearer ${tokenFor(user)}`);
 
     expect(res.status).toBe(403);
-    expect(res.body.code).toBe('FORBIDDEN');
+    expect(res.body.code).toBe('PERMISSION_DENIED');
+    expect(Lead.find).not.toHaveBeenCalled();
     expect(Lead.create).not.toHaveBeenCalled();
-  });
-
-  it('DELETE /api/leads/:id → 403 FORBIDDEN, Lead.findOneAndDelete never called', async () => {
-    mockAuthenticatedUser(teamMember);
-    mockTenant();
-    mockLeadManagementSubscription();
-
-    const res = await request(app)
-      .delete('/api/leads/507f1f77bcf86cd799439011')
-      .set('Authorization', `Bearer ${tokenFor(teamMember)}`);
-
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe('FORBIDDEN');
-    expect(Lead.findOneAndDelete).not.toHaveBeenCalled();
-  });
-
-  it('PATCH /api/leads/:id/assignment → 403 FORBIDDEN, no User/Lead lookup performed', async () => {
-    mockAuthenticatedUser(teamMember);
-    mockTenant();
-    mockLeadManagementSubscription();
-
-    const res = await request(app)
-      .patch('/api/leads/507f1f77bcf86cd799439011/assignment')
-      .set('Authorization', `Bearer ${tokenFor(teamMember)}`)
-      .send({ assignedUserId: 'user1' });
-
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe('FORBIDDEN');
-    expect(User.findOne).not.toHaveBeenCalled();
+    expect(Lead.findOne).not.toHaveBeenCalled();
     expect(Lead.findOneAndUpdate).not.toHaveBeenCalled();
+    expect(Lead.findOneAndDelete).not.toHaveBeenCalled();
+    expect(User.findOne).not.toHaveBeenCalled();
   });
 
-  it('TENANT_OWNER is unaffected — create/delete/assignment still work', async () => {
-    mockAuthenticatedUser(owner);
+  it('a TENANT_USER with NO leads permissions is 403 PERMISSION_DENIED on every route', async () => {
+    for (const [, route] of cases) {
+      mockAuthenticatedUser(restrictedTeamMember);
+      mockTenant();
+      mockLeadManagementSubscription();
+      // eslint-disable-next-line no-await-in-loop
+      const res = await sendFor(route, `Bearer ${tokenFor(restrictedTeamMember)}`);
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('PERMISSION_DENIED');
+      jest.clearAllMocks();
+    }
+  });
+
+  it('TENANT_OWNER is unaffected across the whole matrix — no permission is ever required of it', async () => {
+    for (const [, route] of cases) {
+      mockAuthenticatedUser(owner);
+      mockTenant();
+      mockLeadManagementSubscription();
+      Lead.find.mockReturnValue(makeListQuery([]));
+      Lead.countDocuments.mockResolvedValue(0);
+      Lead.create.mockResolvedValue({ _id: 'lead1', tenantId: 'tenantA' });
+      Lead.findOne.mockResolvedValue({ _id: ID, tenantId: 'tenantA' });
+      Lead.findOneAndUpdate.mockResolvedValue({ _id: ID, tenantId: 'tenantA' });
+      Lead.findOneAndDelete.mockResolvedValue({ _id: ID, tenantId: 'tenantA' });
+
+      // eslint-disable-next-line no-await-in-loop
+      const res = await sendFor(route, `Bearer ${tokenFor(owner)}`);
+      expect(res.status).toBeLessThan(300);
+      jest.clearAllMocks();
+    }
+  });
+
+  it('a granted permission can NEVER buy access the PLAN does not include — requireFeature still rejects first', async () => {
+    // A TENANT_USER holding every leads permission, on a plan without
+    // LEAD_MANAGEMENT: 403 FEATURE_NOT_AVAILABLE, not PERMISSION_DENIED and
+    // certainly not 200. Proves the plan gate runs before the permission gate.
+    const user = tenantUser('userY', ALL_LEADS.concat(PERMISSIONS.LEADS_READ_ALL));
+    mockAuthenticatedUser(user);
+    mockTenant();
+    mockUserManagementOnlySubscription();
+
+    const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(user)}`);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('FEATURE_NOT_AVAILABLE');
+    expect(Lead.find).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * The row axis, now that create/delete/assign are reachable by a granted
+ * TENANT_USER. LEADS_DELETE/LEADS_ASSIGN without LEADS_READ_ALL must NOT
+ * mean "any lead in the tenant" — the assigned-to-self filter has to be
+ * threaded into those atomic queries too, or a user could destroy/steal
+ * leads they cannot even read.
+ */
+describe('row scope applies to WRITES too (delete/assignment), not just reads', () => {
+  const ID = '507f1f77bcf86cd799439011';
+
+  it('DELETE /:id by a scoped TENANT_USER is atomically filtered to {assignedUserId: self, _id, tenantId}', async () => {
+    mockAuthenticatedUser(teamMember); // has LEADS_DELETE, no LEADS_READ_ALL
     mockTenant();
     mockLeadManagementSubscription();
-    Lead.create.mockResolvedValue({ _id: 'lead1', name: 'Owner Lead', tenantId: 'tenantA' });
-    Lead.findOneAndDelete.mockResolvedValue({ _id: '507f1f77bcf86cd799439011', tenantId: 'tenantA' });
+    Lead.findOneAndDelete.mockResolvedValue(null);
 
-    const create = await request(app)
+    const res = await request(app).delete(`/api/leads/${ID}`).set('Authorization', `Bearer ${tokenFor(teamMember)}`);
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('LEAD_NOT_FOUND');
+    expect(Lead.findOneAndDelete).toHaveBeenCalledWith({
+      assignedUserId: 'user1',
+      _id: ID,
+      tenantId: 'tenantA',
+    });
+  });
+
+  it('DELETE /:id succeeds for a scoped TENANT_USER when the lead IS assigned to them', async () => {
+    mockAuthenticatedUser(teamMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.findOneAndDelete.mockResolvedValue({ _id: ID, tenantId: 'tenantA', assignedUserId: 'user1' });
+
+    const res = await request(app).delete(`/api/leads/${ID}`).set('Authorization', `Bearer ${tokenFor(teamMember)}`);
+    expect(res.status).toBe(200);
+  });
+
+  it('PATCH /:id/assignment by a scoped TENANT_USER is atomically filtered to {assignedUserId: self, _id, tenantId} — they cannot reassign a teammate’s lead to themselves', async () => {
+    mockAuthenticatedUser(teamMember); // has LEADS_ASSIGN, no LEADS_READ_ALL
+    mockTenant();
+    mockLeadManagementSubscription();
+    User.findOne.mockResolvedValue({ _id: 'user1', tenantId: 'tenantA', isActive: true });
+    Lead.findOneAndUpdate.mockResolvedValue(null);
+
+    const res = await request(app)
+      .patch(`/api/leads/${ID}/assignment`)
+      .set('Authorization', `Bearer ${tokenFor(teamMember)}`)
+      .send({ assignedUserId: '507f1f77bcf86cd799439099' });
+
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('LEAD_NOT_FOUND');
+    expect(Lead.findOneAndUpdate).toHaveBeenCalledWith(
+      { assignedUserId: 'user1', _id: ID, tenantId: 'tenantA' },
+      { assignedUserId: '507f1f77bcf86cd799439099' },
+      expect.objectContaining({ new: true })
+    );
+  });
+
+  it('POST /api/leads by a granted TENANT_USER creates under their own tenantId (creation has no row scope to apply)', async () => {
+    mockAuthenticatedUser(teamMember); // has LEADS_CREATE
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.create.mockResolvedValue({ _id: 'lead1', name: 'User Lead', tenantId: 'tenantA' });
+
+    const res = await request(app)
       .post('/api/leads')
-      .set('Authorization', `Bearer ${tokenFor(owner)}`)
-      .send({ name: 'Owner Lead' });
-    expect(create.status).toBe(201);
+      .set('Authorization', `Bearer ${tokenFor(teamMember)}`)
+      .send({ name: 'User Lead', tenantId: 'tenantB-attempt' });
 
-    const del = await request(app)
-      .delete('/api/leads/507f1f77bcf86cd799439011')
-      .set('Authorization', `Bearer ${tokenFor(owner)}`);
+    expect(res.status).toBe(201);
+    expect(Lead.create.mock.calls[0][0].tenantId).toBe('tenantA');
+  });
+});
+
+/**
+ * LEADS_READ_ALL is a SCOPE widener, not an operation. It lifts the
+ * assigned-to-self row filter to the whole tenant — and never further: the
+ * tenantId clause is unconditional in every assertion below.
+ */
+describe('LEADS_READ_ALL lifts the assigned-to-self row scope (still tenant-scoped)', () => {
+  const ID = '507f1f77bcf86cd799439011';
+
+  it('GET /api/leads: a TENANT_USER with LEADS_READ_ALL lists the whole tenant, with no assignedUserId clause', async () => {
+    mockAuthenticatedUser(readAllMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.find.mockReturnValue(makeListQuery([]));
+    Lead.countDocuments.mockResolvedValue(0);
+
+    const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(readAllMember)}`);
+
+    expect(res.status).toBe(200);
+    expect(Lead.find).toHaveBeenCalledWith({ tenantId: 'tenantA' });
+    expect(Lead.countDocuments).toHaveBeenCalledWith({ tenantId: 'tenantA' });
+  });
+
+  it('GET /api/leads: WITHOUT LEADS_READ_ALL the same request is narrowed to their own id — the only difference is the permission', async () => {
+    mockAuthenticatedUser(readUpdateMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.find.mockReturnValue(makeListQuery([]));
+    Lead.countDocuments.mockResolvedValue(0);
+
+    await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(readUpdateMember)}`);
+    expect(Lead.find).toHaveBeenCalledWith({ tenantId: 'tenantA', assignedUserId: 'user3' });
+  });
+
+  it('LEADS_READ_ALL still honours a client assignedUserId filter as an ordinary narrowing filter, always under tenantId', async () => {
+    mockAuthenticatedUser(readAllMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.find.mockReturnValue(makeListQuery([]));
+    Lead.countDocuments.mockResolvedValue(0);
+
+    await request(app)
+      .get('/api/leads?assignedUserId=507f1f77bcf86cd799439099')
+      .set('Authorization', `Bearer ${tokenFor(readAllMember)}`);
+
+    expect(Lead.find).toHaveBeenCalledWith({ tenantId: 'tenantA', assignedUserId: '507f1f77bcf86cd799439099' });
+  });
+
+  it('LEADS_READ_ALL can never cross a tenant boundary — a client tenantId param is still ignored entirely', async () => {
+    mockAuthenticatedUser(readAllMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.find.mockReturnValue(makeListQuery([]));
+    Lead.countDocuments.mockResolvedValue(0);
+
+    await request(app)
+      .get('/api/leads?tenantId=tenantB-attempt')
+      .set('Authorization', `Bearer ${tokenFor(readAllMember)}`);
+
+    expect(Lead.find).toHaveBeenCalledWith({ tenantId: 'tenantA' });
+  });
+
+  it('GET /:id with LEADS_READ_ALL drops the assignedUserId clause from the atomic lookup', async () => {
+    mockAuthenticatedUser(readAllMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.findOne.mockResolvedValue({ _id: ID, name: 'Teammate lead', tenantId: 'tenantA', assignedUserId: 'someoneElse' });
+
+    const res = await request(app).get(`/api/leads/${ID}`).set('Authorization', `Bearer ${tokenFor(readAllMember)}`);
+
+    expect(res.status).toBe(200);
+    expect(Lead.findOne).toHaveBeenCalledWith({ _id: ID, tenantId: 'tenantA' });
+  });
+
+  it('the widened scope applies to writes too — DELETE and assignment lose the assignedUserId clause', async () => {
+    mockAuthenticatedUser(readAllPowerMember);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.findOneAndDelete.mockResolvedValue({ _id: ID, tenantId: 'tenantA' });
+    Lead.findOneAndUpdate.mockResolvedValue({ _id: ID, tenantId: 'tenantA' });
+
+    const del = await request(app).delete(`/api/leads/${ID}`).set('Authorization', `Bearer ${tokenFor(readAllPowerMember)}`);
     expect(del.status).toBe(200);
+    expect(Lead.findOneAndDelete).toHaveBeenCalledWith({ _id: ID, tenantId: 'tenantA' });
+
+    const assign = await request(app)
+      .patch(`/api/leads/${ID}/assignment`)
+      .set('Authorization', `Bearer ${tokenFor(readAllPowerMember)}`)
+      .send({ assignedUserId: null });
+    expect(assign.status).toBe(200);
+    expect(Lead.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: ID, tenantId: 'tenantA' },
+      { assignedUserId: null },
+      expect.objectContaining({ new: true })
+    );
+  });
+
+  it('LEADS_READ_ALL alone grants no operation — the read-only holder is still 403 on DELETE', async () => {
+    mockAuthenticatedUser(readAllMember); // LEADS_READ + LEADS_READ_ALL only
+    mockTenant();
+    mockLeadManagementSubscription();
+
+    const res = await request(app).delete(`/api/leads/${ID}`).set('Authorization', `Bearer ${tokenFor(readAllMember)}`);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('PERMISSION_DENIED');
+    expect(Lead.findOneAndDelete).not.toHaveBeenCalled();
   });
 });

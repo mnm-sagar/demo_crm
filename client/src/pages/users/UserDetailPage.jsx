@@ -5,17 +5,31 @@ import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import StatusBadge from '../../components/StatusBadge';
+import PermissionMatrix from '../../components/PermissionMatrix';
+import { useAuth } from '../../hooks/useAuth';
 import { formatDateTime } from '../../utils/format';
-import { PERMISSIONS, ROLES } from '../../utils/constants';
+import { ROLES } from '../../utils/constants';
 
+/**
+ * `permissions` is TENANT_OWNER-only: the backend rejects the whole PATCH
+ * with 403 PERMISSION_GRANT_DENIED if a non-owner supplies the field. That
+ * guard exists because this very page is now reachable by a TENANT_USER
+ * holding USERS_UPDATE — including for their OWN id — so without it they
+ * could grant themselves the entire matrix.
+ *
+ * A non-owner viewer therefore sees the matrix read-only and never sends the
+ * field; they can still edit name/email, which is what USERS_UPDATE grants.
+ */
 export default function UserDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { user: currentUser, plan } = useAuth();
   const { refreshUsers } = useOutletContext() ?? {};
+  const isCurrentUserOwner = currentUser?.role === ROLES.TENANT_OWNER;
 
   const [targetUser, setTargetUser] = useState(null);
   const [form, setForm] = useState({ name: '', email: '' });
-  const [canManageLeads, setCanManageLeads] = useState(true);
+  const [permissions, setPermissions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -34,7 +48,7 @@ export default function UserDetailPage() {
       .then((data) => {
         setTargetUser(data.user);
         setForm({ name: data.user.name, email: data.user.email });
-        setCanManageLeads(Boolean(data.user.permissions?.includes(PERMISSIONS.MANAGE_LEADS)));
+        setPermissions(data.user.permissions ?? []);
       })
       .catch((err) => setError(err))
       .finally(() => setLoading(false));
@@ -53,12 +67,9 @@ export default function UserDetailPage() {
     setSaveError(null);
     setSaving(true);
     try {
-      const data = await usersApi.update(id, {
-        ...form,
-        permissions: canManageLeads ? [PERMISSIONS.MANAGE_LEADS] : [],
-      });
+      const data = await usersApi.update(id, isCurrentUserOwner ? { ...form, permissions } : { ...form });
       setTargetUser(data.user);
-      setCanManageLeads(Boolean(data.user.permissions?.includes(PERMISSIONS.MANAGE_LEADS)));
+      setPermissions(data.user.permissions ?? []);
       refreshUsers?.();
     } catch (err) {
       // Backend also enforces this (403 CANNOT_MODIFY_OWNER) — the owner
@@ -134,17 +145,15 @@ export default function UserDetailPage() {
               Email
               <input type="email" name="email" value={form.email} onChange={handleChange} />
             </label>
-            <fieldset>
-              <legend>Access</legend>
-              <label className="checkbox-option">
-                <input
-                  type="checkbox"
-                  checked={canManageLeads}
-                  onChange={(e) => setCanManageLeads(e.target.checked)}
-                />
-                Can manage leads
-              </label>
-            </fieldset>
+            <PermissionMatrix
+              value={permissions}
+              onChange={setPermissions}
+              plan={plan}
+              disabled={!isCurrentUserOwner}
+            />
+            {!isCurrentUserOwner && (
+              <p className="muted small">Only the tenant owner can change permissions.</p>
+            )}
             <div className="form-actions">
               <button type="submit" disabled={saving}>
                 {saving ? 'Saving…' : 'Save changes'}

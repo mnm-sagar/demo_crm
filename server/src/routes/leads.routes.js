@@ -21,37 +21,50 @@ const leadsController = require('../controllers/leads.controller');
  * Owned by the leads agent (docs/ARCHITECTURE.md §6/§9): tenant-scoped lead
  * CRUD/search/filter/pagination/assignment/status.
  *
- * Two separate middleware chains (docs/ARCHITECTURE.md §8 Ambiguities
- * Resolved #7, revised — a Tenant Owner has full control of the tenant's
- * leads; a Tenant User only works leads assigned to them by the Owner, and
- * can never create/delete/assign):
+ * ONE shared base chain, then ONE per-route `requirePermission` step
+ * (docs/ARCHITECTURE.md §8 Ambiguities Resolved #5, revised — module-wise
+ * CRUD permission matrix). The previous `leadAccess` / `ownerOnlyLeadAccess`
+ * split is gone: create/delete/assignment are no longer hard-coded to
+ * `requireRole(TENANT_OWNER)`, because a Tenant Owner must be able to GRANT
+ * those individual operations to a TENANT_USER. They are permission-gated
+ * instead, which is strictly at least as strict — an ungranted TENANT_USER
+ * is still rejected before any controller logic runs, just with
+ * 403 PERMISSION_DENIED rather than 403 FORBIDDEN.
  *
- *   leadAccess — list/get/edit/status, BOTH roles:
+ *   leadAccess (base, every route):
  *     authenticate + resolveTenantContext
- *     + requireRole(TENANT_OWNER, TENANT_USER)
- *     + requireFeature(LEAD_MANAGEMENT)       (plan-level: does the tenant's
- *                                              subscription include Leads at
- *                                              all?)
- *     + requirePermission(MANAGE_LEADS)       (user-level: within that plan
- *                                              access, is *this* TENANT_USER
- *                                              allowed to use it at all?
- *                                              TENANT_OWNER always passes
- *                                              unconditionally)
- *     Unchanged from before. The controller (leads.controller.js) layers a
- *     further, non-bypassable restriction on top for TENANT_USER: every
- *     query is additionally scoped to `assignedUserId === req.user._id`, so
- *     even a TENANT_USER with MANAGE_LEADS only ever sees/edits their own
- *     assigned leads, never the rest of the tenant's.
+ *     + requireRole(TENANT_OWNER, TENANT_USER)  (SUPER_ADMIN has no tenant
+ *                                                context and is rejected
+ *                                                earlier, by
+ *                                                resolveTenantContext)
+ *     + requireFeature(LEAD_MANAGEMENT)         (plan-level: does the
+ *                                                tenant's subscription
+ *                                                include Leads at all?)
  *
- *   ownerOnlyLeadAccess — create/delete/assignment, TENANT_OWNER only:
- *     authenticate + resolveTenantContext
- *     + requireRole(TENANT_OWNER)
- *     + requireFeature(LEAD_MANAGEMENT)
- *     No `requirePermission` step — only the Owner (who always passes it
- *     anyway) can reach these routes at all, so the check would be a no-op.
- *     A TENANT_USER hitting any of these three routes is rejected with
- *     403 FORBIDDEN at `requireRole`, before any permission/feature/
- *     controller logic runs — regardless of their MANAGE_LEADS permission.
+ *   per route, LAST:
+ *     + requirePermission(LEADS_<ACTION>)       (user-level, within that
+ *                                                already-granted plan
+ *                                                access. TENANT_OWNER
+ *                                                always passes,
+ *                                                unconditionally)
+ *
+ * Route -> permission map:
+ *   GET    /                 LEADS_READ
+ *   POST   /                 LEADS_CREATE
+ *   GET    /:id              LEADS_READ
+ *   PATCH  /:id              LEADS_UPDATE
+ *   DELETE /:id              LEADS_DELETE
+ *   PATCH  /:id/assignment   LEADS_ASSIGN
+ *   PATCH  /:id/status       LEADS_UPDATE   (a status change IS an edit —
+ *                                            deliberately not a separate
+ *                                            permission)
+ *
+ * On top of ALL of the above, the controller (leads.controller.js) layers a
+ * further, non-bypassable row-level restriction for a TENANT_USER: every
+ * query is additionally scoped to `assignedUserId === req.user._id` unless
+ * they hold LEADS_READ_ALL. That scope filter applies to writes too, so e.g.
+ * LEADS_DELETE without LEADS_READ_ALL means "may delete leads assigned to
+ * me", not "may delete any lead in the tenant".
  */
 const router = express.Router();
 
@@ -60,32 +73,50 @@ const leadAccess = [
   resolveTenantContext,
   requireRole(ROLES.TENANT_OWNER, ROLES.TENANT_USER),
   requireFeature(FEATURES.LEAD_MANAGEMENT),
-  requirePermission(PERMISSIONS.MANAGE_LEADS),
 ];
 
-const ownerOnlyLeadAccess = [
-  ...authenticate,
-  resolveTenantContext,
-  requireRole(ROLES.TENANT_OWNER),
-  requireFeature(FEATURES.LEAD_MANAGEMENT),
-];
+router.get(
+  '/',
+  ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_READ),
+  validate(listLeadsQuerySchema, 'query'),
+  leadsController.listLeads
+);
+router.post(
+  '/',
+  ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_CREATE),
+  validate(createLeadSchema),
+  leadsController.createLead
+);
 
-router.get('/', ...leadAccess, validate(listLeadsQuerySchema, 'query'), leadsController.listLeads);
-router.post('/', ...ownerOnlyLeadAccess, validate(createLeadSchema), leadsController.createLead);
-
-router.get('/:id', ...leadAccess, validate(idParamSchema, 'params'), leadsController.getLead);
+router.get(
+  '/:id',
+  ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_READ),
+  validate(idParamSchema, 'params'),
+  leadsController.getLead
+);
 router.patch(
   '/:id',
   ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_UPDATE),
   validate(idParamSchema, 'params'),
   validate(updateLeadSchema),
   leadsController.updateLead
 );
-router.delete('/:id', ...ownerOnlyLeadAccess, validate(idParamSchema, 'params'), leadsController.deleteLead);
+router.delete(
+  '/:id',
+  ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_DELETE),
+  validate(idParamSchema, 'params'),
+  leadsController.deleteLead
+);
 
 router.patch(
   '/:id/assignment',
-  ...ownerOnlyLeadAccess,
+  ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_ASSIGN),
   validate(idParamSchema, 'params'),
   validate(assignmentSchema),
   leadsController.assignLead
@@ -93,6 +124,7 @@ router.patch(
 router.patch(
   '/:id/status',
   ...leadAccess,
+  requirePermission(PERMISSIONS.LEADS_UPDATE),
   validate(idParamSchema, 'params'),
   validate(statusSchema),
   leadsController.changeLeadStatus

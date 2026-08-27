@@ -1192,6 +1192,30 @@ button.danger:hover:not(:disabled) {
   margin-bottom: 0.4rem;
 }
 
+/* Permission checkbox matrix (components/PermissionMatrix.jsx) — one block
+   per module group, each listing that module's CRUD permissions. */
+.permission-group + .permission-group {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+.permission-group-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--color-text-muted, #6b7280);
+}
+.permission-group .checkbox-option {
+  display: flex;
+  margin-right: 0;
+}
+.permission-group input:disabled + * ,
+.permission-group .checkbox-option:has(input:disabled) {
+  opacity: 0.55;
+}
+
 /* ===================== Filters / tables ===================== */
 .filter-bar {
   display: flex;

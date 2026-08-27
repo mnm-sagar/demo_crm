@@ -51,16 +51,16 @@ export default function DashboardPage() {
   const isOwner = user?.role === ROLES.TENANT_OWNER;
 
   // Mirrors AppLayout's nav-gating exactly (same primitives: isSubscriptionActive,
-  // hasFeature, hasPermission, ROLES) — so the dashboard and sidebar never
-  // disagree with each other. Users additionally requires TENANT_OWNER
-  // server-side (RoleRoute + the backend's own role check), so a TENANT_USER
-  // on a Full CRM tenant must not be told this module is "available" to them.
-  // Leads additionally requires the per-user MANAGE_LEADS permission for a
-  // TENANT_USER (a TENANT_OWNER is always unaffected — see hasPermission).
+  // hasFeature, hasPermission) — so the dashboard and sidebar never disagree
+  // with each other. BOTH modules are gated on plan access AND the module's
+  // per-user READ permission, matching what the backend requires of each
+  // module's landing route (GET /api/leads -> LEADS_READ, GET /api/users ->
+  // USERS_READ). A TENANT_OWNER always passes hasPermission, so an owner sees
+  // both exactly as before.
   const leadsIncludedInPlan = hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
   const usersIncludedInPlan = hasFeature(plan, FEATURES.USER_MANAGEMENT);
-  const canSeeLeads = active && leadsIncludedInPlan && hasPermission(user, PERMISSIONS.MANAGE_LEADS);
-  const canSeeUsers = active && usersIncludedInPlan && isOwner;
+  const canSeeLeads = active && leadsIncludedInPlan && hasPermission(user, PERMISSIONS.LEADS_READ);
+  const canSeeUsers = active && usersIncludedInPlan && hasPermission(user, PERMISSIONS.USERS_READ);
 
   useEffect(() => {
     if (!canSeeLeads) {
@@ -341,9 +341,9 @@ export default function DashboardPage() {
                             Requires Full CRM · <Link to="/pricing">Upgrade</Link>
                           </>
                         : 'Requires the Full CRM plan'
-                      : isOwner
+                      : canSeeUsers
                         ? 'Included in your plan'
-                        : 'Owner-only'}
+                        : 'Ask your admin for access'}
                 </p>
               </div>
             </div>

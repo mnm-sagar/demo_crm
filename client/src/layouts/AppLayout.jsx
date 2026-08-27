@@ -20,13 +20,18 @@ import {
  * shown-but-broken — this is UX polish only, the backend independently
  * rejects any direct API call regardless of what nav we render.
  *
- * Leads is additionally gated per-user (hasPermission/MANAGE_LEADS): a
+ * Both modules are additionally gated per-user (hasPermission): a
  * TENANT_OWNER is always unaffected, but a TENANT_USER whose own
- * `permissions` array lacks MANAGE_LEADS sees Leads locked even on a plan
- * that includes Lead Management — same visual treatment, a distinct
+ * `permissions` array lacks the module's READ permission sees that module
+ * locked even on a plan that includes it — same visual treatment, a distinct
  * tooltip ("Ask your admin for access" vs. the plan-upgrade wording) so the
  * two lock reasons aren't conflated. Mirrors the backend's requirePermission
  * middleware exactly (see utils/format.js's hasPermission).
+ *
+ * Nav gates on the module's READ permission specifically, because that is
+ * what the landing route of each module requires server-side
+ * (GET /api/leads -> LEADS_READ, GET /api/users -> USERS_READ). Per-action
+ * controls inside a module gate on their own permission.
  */
 export default function AppLayout() {
   const { user, tenant, plan, subscription, logout } = useAuth();
@@ -42,12 +47,16 @@ export default function AppLayout() {
   // Plan-level access (subscription + plan.features) is a separate axis from
   // per-user access (User.permissions) — mirrors the backend chain exactly:
   // requireFeature (plan-level) runs before requirePermission (user-level,
-  // TENANT_OWNER always passes, TENANT_USER needs MANAGE_LEADS). Kept
-  // separate here (rather than one combined boolean) so the locked-state
+  // TENANT_OWNER always passes, TENANT_USER needs the specific permission).
+  // Kept separate here (rather than one combined boolean) so the locked-state
   // tooltip below can tell the two failure reasons apart.
   const leadsIncludedInPlan = subscriptionActive && hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
-  const canSeeLeads = leadsIncludedInPlan && hasPermission(user, PERMISSIONS.MANAGE_LEADS);
-  const canSeeUsers = isTenantOwner && subscriptionActive && hasFeature(plan, FEATURES.USER_MANAGEMENT);
+  const canSeeLeads = leadsIncludedInPlan && hasPermission(user, PERMISSIONS.LEADS_READ);
+  // User Management is no longer TENANT_OWNER-only — an Owner can grant
+  // USERS_* permissions to a TENANT_USER, so the gate is the permission
+  // (which an Owner always passes), not the role.
+  const usersIncludedInPlan = subscriptionActive && hasFeature(plan, FEATURES.USER_MANAGEMENT);
+  const canSeeUsers = usersIncludedInPlan && hasPermission(user, PERMISSIONS.USERS_READ);
 
   async function handleLogout() {
     await logout();
@@ -87,19 +96,21 @@ export default function AppLayout() {
                 </span>
               )}
 
-              {isTenantOwner &&
-                (canSeeUsers ? (
-                  <NavLink to="/users" className="app-nav-link">
-                    <IconUsers size={18} />
-                    <span className="app-nav-label">Users</span>
-                  </NavLink>
-                ) : (
-                  <span className="app-nav-link app-nav-link-locked" title="Requires the Full CRM plan">
-                    <IconUsers size={18} />
-                    <span className="app-nav-label">Users</span>
-                    <IconLock size={13} className="app-nav-lock" />
-                  </span>
-                ))}
+              {canSeeUsers ? (
+                <NavLink to="/users" className="app-nav-link">
+                  <IconUsers size={18} />
+                  <span className="app-nav-label">Users</span>
+                </NavLink>
+              ) : (
+                <span
+                  className="app-nav-link app-nav-link-locked"
+                  title={usersIncludedInPlan ? 'Ask your admin for access' : 'Requires the Full CRM plan'}
+                >
+                  <IconUsers size={18} />
+                  <span className="app-nav-label">Users</span>
+                  <IconLock size={13} className="app-nav-lock" />
+                </span>
+              )}
 
               {/* Owner-only, and never locked by plan/subscription state —
                   an owner whose subscription lapsed still needs to reach

@@ -49,7 +49,7 @@ export default function App() {
                 overlaying the still-mounted list, instead of replacing the
                 whole page. Closing the drawer navigates back to the bare
                 /leads URL. */}
-            <Route element={<FeatureRoute feature={FEATURES.LEAD_MANAGEMENT} permission={PERMISSIONS.MANAGE_LEADS} />}>
+            <Route element={<FeatureRoute feature={FEATURES.LEAD_MANAGEMENT} permission={PERMISSIONS.LEADS_READ} />}>
               <Route path="/leads" element={<LeadListPage />}>
                 <Route path="new" element={<LeadNewPage />} />
                 <Route path=":id" element={<LeadDetailPage />} />
@@ -65,11 +65,19 @@ export default function App() {
                   this page to see what happened and pay again. */}
               <Route path="/billing" element={<BillingPage />} />
 
-              <Route element={<FeatureRoute feature={FEATURES.USER_MANAGEMENT} />}>
-                <Route path="/users" element={<UserListPage />}>
-                  <Route path="new" element={<UserNewPage />} />
-                  <Route path=":id" element={<UserDetailPage />} />
-                </Route>
+            </Route>
+
+            {/* User Management is no longer TENANT_OWNER-only: an Owner can
+                grant USERS_* permissions to a TENANT_USER, so this sits
+                outside the RoleRoute above and gates on USERS_READ (which a
+                TENANT_OWNER always passes). Mirrors the backend, whose
+                /api/users chain is
+                requireRole(TENANT_OWNER, TENANT_USER) + requireFeature +
+                requirePermission(USERS_*). */}
+            <Route element={<FeatureRoute feature={FEATURES.USER_MANAGEMENT} permission={PERMISSIONS.USERS_READ} />}>
+              <Route path="/users" element={<UserListPage />}>
+                <Route path="new" element={<UserNewPage />} />
+                <Route path=":id" element={<UserDetailPage />} />
               </Route>
             </Route>
 

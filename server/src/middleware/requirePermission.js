@@ -4,6 +4,20 @@
  * assignment brief's "Role/permission-based authorization middleware" and
  * User Management's "assign allowed roles/permissions" requirements).
  *
+ * Generic by design and UNCHANGED by the move from a single coarse
+ * `MANAGE_LEADS` permission to the module-wise CRUD matrix
+ * (utils/constants.js PERMISSIONS): it takes whichever permission string a
+ * route names, so leads.routes.js and users.routes.js now apply it per
+ * route (LEADS_READ / LEADS_CREATE / LEADS_UPDATE / LEADS_DELETE /
+ * LEADS_ASSIGN, USERS_READ / USERS_CREATE / USERS_UPDATE / USERS_DELETE)
+ * with no change here.
+ *
+ * NOTE: `LEADS_READ_ALL` is deliberately NOT enforced through this
+ * middleware — it widens which ROWS a caller may touch rather than which
+ * OPERATIONS they may perform, so no route requires it. It is read directly
+ * by leads.controller.js's `assignedToSelfFilter`, which merges the row
+ * scope into the same atomic tenant-scoped query as the tenant check.
+ *
  * This is the most specific, cheapest-to-be-wrong-LAST check in the tenant
  * pipeline — it must run AFTER `authenticate` + `resolveTenantContext` +
  * `requireRole` + `requireFeature`, never before or in place of any of
@@ -34,7 +48,7 @@
  *   router.get('/x', ...authenticate, resolveTenantContext,
  *     requireRole(ROLES.TENANT_OWNER, ROLES.TENANT_USER),
  *     requireFeature(FEATURES.LEAD_MANAGEMENT),
- *     requirePermission(PERMISSIONS.MANAGE_LEADS), handler)
+ *     requirePermission(PERMISSIONS.LEADS_READ), handler)
  *
  * @param {string} permission one of utils/constants.js PERMISSIONS
  */

@@ -31,8 +31,16 @@ const mongoose = require('mongoose');
 const app = require('../src/app');
 const config = require('../src/config/env');
 const { User, Tenant, Subscription, Lead } = require('../src/models');
-const { ROLES, FEATURES, SUBSCRIPTION_STATUS, LEAD_STATUS, PERMISSIONS } = require('../src/utils/constants');
+const {
+  ROLES,
+  FEATURES,
+  SUBSCRIPTION_STATUS,
+  LEAD_STATUS,
+  PERMISSIONS,
+  DEFAULT_TENANT_USER_PERMISSIONS,
+} = require('../src/utils/constants');
 const { signAccessToken } = require('../src/utils/jwt');
+const { authRateLimiter } = require('../src/middleware/rateLimiter');
 const { startMemoryDb, stopMemoryDb, clearCollections } = require('./helpers/memoryDb');
 const Plan = require('../src/models/Plan');
 
@@ -99,7 +107,31 @@ afterAll(async () => {
   }
 });
 
+/**
+ * Almost every test below registers one or two tenants through the REAL
+ * POST /api/auth/register-company, which sits behind the real
+ * authRateLimiter (30 requests / 15 min / IP). Jest runs this whole file in
+ * a single process from a single IP, so those registrations accumulate
+ * against one counter and the suite would start collecting 429s partway
+ * through — a test-harness artifact, not a finding.
+ *
+ * Reset the limiter's counter between tests rather than weakening or
+ * skipping the limiter itself: it stays fully enforced in every
+ * environment, including under test (tests/billing.routes.test.js still
+ * proves a burst gets a 429), and this file's assertions stay about
+ * authorization rather than throttling.
+ *
+ * The default keyGenerator is `req.ip`; which loopback form supertest
+ * presents depends on the Node/OS stack, so reset each candidate —
+ * resetKey on an unknown key is a no-op.
+ */
+const LOOPBACK_KEYS = ['::ffff:127.0.0.1', '127.0.0.1', '::1'];
+async function resetAuthRateLimit() {
+  await Promise.all(LOOPBACK_KEYS.map((key) => authRateLimiter.resetKey(key)));
+}
+
 afterEach(async () => {
+  await resetAuthRateLimit();
   if (dbReady) await clearCollections();
 });
 
@@ -150,12 +182,17 @@ async function registerActiveTenant({ planId, companyName, ownerEmail }) {
 /** Creates a TENANT_USER directly in the DB (bypasses /api/users, which
  * requires USER_MANAGEMENT — irrelevant to proving leads access) and
  * returns a signed JWT for them, to prove TENANT_USER (not just
- * TENANT_OWNER) can use the leads API. Defaults to granting MANAGE_LEADS
- * (mirrors /api/users' createUser default — see docs/ARCHITECTURE.md §8
- * Ambiguities Resolved #5) so pre-existing/new tests exercising a
- * TENANT_USER's leads access reach the assigned-to-self scoping layer
- * itself, rather than being turned away earlier by requirePermission. */
-async function createTenantUser(tenantId, email, permissions = [PERMISSIONS.MANAGE_LEADS]) {
+ * TENANT_OWNER) can use the leads API.
+ *
+ * Defaults to DEFAULT_TENANT_USER_PERMISSIONS ([LEADS_READ, LEADS_UPDATE]) —
+ * the same least-privilege default /api/users' createUser applies, and the
+ * same set the live backfill mapped the superseded ['MANAGE_LEADS'] onto.
+ * So the default fixture reaches the assigned-to-self row-scoping layer for
+ * reads/edits (rather than being turned away earlier by requirePermission),
+ * while create/delete/assign remain ungranted — exactly the effective
+ * behavior these tests asserted before the permission redesign. Pass an
+ * explicit array to exercise a differently-granted user. */
+async function createTenantUser(tenantId, email, permissions = [...DEFAULT_TENANT_USER_PERMISSIONS]) {
   const passwordHash = await User.hashPassword('Sup3rSecret!');
   const user = await User.create({
     name: 'Team Member',
@@ -239,13 +276,42 @@ describe('Lead CRUD, search, filter, pagination, status (Lead Management plan)',
     expect(listAfterAssignment.status).toBe(200);
     expect(listAfterAssignment.body.data.leads.map((l) => l.name)).toEqual(['Owner Lead']);
 
-    // TENANT_USER cannot create leads, even though they have MANAGE_LEADS.
+    // This TENANT_USER holds only the default [LEADS_READ, LEADS_UPDATE], so
+    // creation is refused at requirePermission — 403 PERMISSION_DENIED (the
+    // route is no longer role-gated, so it's no longer 403 FORBIDDEN).
     const createByUser = await request(app)
       .post('/api/leads')
       .set('Authorization', `Bearer ${userToken}`)
       .send({ name: 'User Lead' });
     expect(createByUser.status).toBe(403);
-    expect(createByUser.body.code).toBe('FORBIDDEN');
+    expect(createByUser.body.code).toBe('PERMISSION_DENIED');
+    expect(await Lead.countDocuments({ name: 'User Lead' })).toBe(0);
+  });
+
+  it('a TENANT_USER GRANTED LEADS_CREATE can create — the operation is delegable now, and the new lead lands in the caller’s own tenant', async () => {
+    if (!dbReady) return;
+    const { leadPlan } = await seedPlans();
+    const tenant = await registerActiveTenant({ planId: leadPlan._id, companyName: 'Delegate Co', ownerEmail: 'owner@delegate-co.test' });
+    const { token: userToken } = await createTenantUser(tenant.tenantId, 'creator@delegate-co.test', [
+      PERMISSIONS.LEADS_READ,
+      PERMISSIONS.LEADS_CREATE,
+    ]);
+
+    const created = await request(app)
+      .post('/api/leads')
+      .set('Authorization', `Bearer ${userToken}`)
+      .send({ name: 'Delegated Lead' });
+    expect(created.status).toBe(201);
+    expect(created.body.data.lead.tenantId).toBe(tenant.tenantId);
+
+    // The lead is created UNASSIGNED, so a creator without LEADS_READ_ALL
+    // does not see it in their own (assigned-to-self) list — creating is not
+    // owning. The Owner sees it.
+    const userList = await request(app).get('/api/leads').set('Authorization', `Bearer ${userToken}`);
+    expect(userList.body.data.leads).toHaveLength(0);
+
+    const ownerList = await request(app).get('/api/leads').set('Authorization', `Bearer ${tenant.token}`);
+    expect(ownerList.body.data.leads.map((l) => l.name)).toEqual(['Delegated Lead']);
   });
 
   it('search matches a case-insensitive substring across name/email/phone/company', async () => {
@@ -497,7 +563,7 @@ describe('TENANT_USER assigned-to-self scoping (docs/ARCHITECTURE.md §8 Ambigui
     expect(status.body.data.lead.status).toBe(LEAD_STATUS.CONTACTED);
   });
 
-  it('User A is blocked with 403 FORBIDDEN from POST/DELETE/assignment, regardless of MANAGE_LEADS', async () => {
+  it('User A, holding only the default [LEADS_READ, LEADS_UPDATE], is blocked with 403 PERMISSION_DENIED from POST/DELETE/assignment', async () => {
     if (!dbReady) return;
     const { tokenA, leadAId, userB } = await setUpTenantWithTwoUsersAndThreeLeads();
 
@@ -506,23 +572,113 @@ describe('TENANT_USER assigned-to-self scoping (docs/ARCHITECTURE.md §8 Ambigui
       .set('Authorization', `Bearer ${tokenA}`)
       .send({ name: 'Should Not Be Created' });
     expect(create.status).toBe(403);
-    expect(create.body.code).toBe('FORBIDDEN');
+    expect(create.body.code).toBe('PERMISSION_DENIED');
 
     const del = await request(app).delete(`/api/leads/${leadAId}`).set('Authorization', `Bearer ${tokenA}`);
     expect(del.status).toBe(403);
-    expect(del.body.code).toBe('FORBIDDEN');
+    expect(del.body.code).toBe('PERMISSION_DENIED');
 
     const assign = await request(app)
       .patch(`/api/leads/${leadAId}/assignment`)
       .set('Authorization', `Bearer ${tokenA}`)
       .send({ assignedUserId: userB._id.toString() });
     expect(assign.status).toBe(403);
-    expect(assign.body.code).toBe('FORBIDDEN');
+    expect(assign.body.code).toBe('PERMISSION_DENIED');
 
-    // Confirm nothing was actually deleted/reassigned despite the attempts.
+    // Confirm nothing was actually created/deleted/reassigned despite the attempts.
+    expect(await Lead.countDocuments({ name: 'Should Not Be Created' })).toBe(0);
     const stillThere = await Lead.findById(leadAId);
     expect(stillThere).not.toBeNull();
     expect(stillThere.assignedUserId.toString()).not.toBe(userB._id.toString());
+  });
+
+  /**
+   * The row scope survives a delete/assign GRANT. This is the case the
+   * permission redesign newly makes reachable, and the one most likely to be
+   * got wrong: a user granted LEADS_DELETE but not LEADS_READ_ALL must be
+   * able to delete only leads assigned to them — never leads they cannot
+   * even read.
+   */
+  it('a TENANT_USER granted LEADS_DELETE (no LEADS_READ_ALL) can delete their OWN assigned lead but 404s on a teammate’s, which survives', async () => {
+    if (!dbReady) return;
+    const { tenant, userA, leadAId, leadBId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    // Re-grant User A delete rights, then re-sign their token.
+    await User.updateOne(
+      { _id: userA._id },
+      { permissions: [PERMISSIONS.LEADS_READ, PERMISSIONS.LEADS_DELETE] }
+    );
+    const grantedA = await User.findById(userA._id);
+    const grantedToken = signAccessToken(grantedA);
+
+    const delTeammate = await request(app).delete(`/api/leads/${leadBId}`).set('Authorization', `Bearer ${grantedToken}`);
+    expect(delTeammate.status).toBe(404);
+    expect(delTeammate.body.code).toBe('LEAD_NOT_FOUND');
+    expect(await Lead.findById(leadBId)).not.toBeNull(); // survived
+
+    const delOwn = await request(app).delete(`/api/leads/${leadAId}`).set('Authorization', `Bearer ${grantedToken}`);
+    expect(delOwn.status).toBe(200);
+    expect(await Lead.findById(leadAId)).toBeNull();
+
+    // The Owner still sees the rest of the tenant intact.
+    const ownerList = await request(app).get('/api/leads').set('Authorization', `Bearer ${tenant.token}`);
+    expect(ownerList.body.data.leads).toHaveLength(2);
+  });
+
+  it('a TENANT_USER granted LEADS_ASSIGN (no LEADS_READ_ALL) cannot reassign a teammate’s lead to themselves — 404, lead untouched', async () => {
+    if (!dbReady) return;
+    const { userA, leadBId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    await User.updateOne(
+      { _id: userA._id },
+      { permissions: [PERMISSIONS.LEADS_READ, PERMISSIONS.LEADS_ASSIGN] }
+    );
+    const grantedA = await User.findById(userA._id);
+    const grantedToken = signAccessToken(grantedA);
+
+    const steal = await request(app)
+      .patch(`/api/leads/${leadBId}/assignment`)
+      .set('Authorization', `Bearer ${grantedToken}`)
+      .send({ assignedUserId: userA._id.toString() });
+    expect(steal.status).toBe(404);
+    expect(steal.body.code).toBe('LEAD_NOT_FOUND');
+
+    const leadAfter = await Lead.findById(leadBId);
+    expect(leadAfter.assignedUserId.toString()).not.toBe(userA._id.toString());
+  });
+
+  it('LEADS_READ_ALL lifts the assigned-to-self scope to the whole TENANT — the same user, same request, widens from 1 lead to 3', async () => {
+    if (!dbReady) return;
+    const { userA, tokenA, leadAId, leadBId, leadUnassignedId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const before = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenA}`);
+    expect(before.body.data.leads.map((l) => l._id)).toEqual([leadAId]);
+
+    await User.updateOne(
+      { _id: userA._id },
+      { permissions: [PERMISSIONS.LEADS_READ, PERMISSIONS.LEADS_UPDATE, PERMISSIONS.LEADS_READ_ALL] }
+    );
+    const widened = await User.findById(userA._id);
+    const widenedToken = signAccessToken(widened);
+
+    const after = await request(app).get('/api/leads').set('Authorization', `Bearer ${widenedToken}`);
+    expect(after.status).toBe(200);
+    expect(after.body.data.leads.map((l) => l._id).sort()).toEqual([leadAId, leadBId, leadUnassignedId].sort());
+
+    // ...and single-document access widens with it.
+    const getTeammateLead = await request(app).get(`/api/leads/${leadBId}`).set('Authorization', `Bearer ${widenedToken}`);
+    expect(getTeammateLead.status).toBe(200);
+
+    const editTeammateLead = await request(app)
+      .patch(`/api/leads/${leadBId}`)
+      .set('Authorization', `Bearer ${widenedToken}`)
+      .send({ notes: 'covered while away' });
+    expect(editTeammateLead.status).toBe(200);
+
+    // But it grants no OPERATION they weren't given — still no delete.
+    const del = await request(app).delete(`/api/leads/${leadBId}`).set('Authorization', `Bearer ${widenedToken}`);
+    expect(del.status).toBe(403);
+    expect(del.body.code).toBe('PERMISSION_DENIED');
   });
 
   it('TENANT_OWNER is completely unaffected — still sees/manages all three leads', async () => {
@@ -645,5 +801,56 @@ describe('Cross-tenant hostile tests (CLAUDE.md §14) — Tenant B, valid JWT, T
 
     const del = await request(app).delete(`/api/leads/${bogusId}`).set('Authorization', `Bearer ${tenantA.token}`);
     expect(del.status).toBe(404);
+  });
+
+  /**
+   * LEADS_READ_ALL is the one permission that WIDENS a scope, so it is the
+   * one worth attacking directly. It lifts the assigned-to-self row filter
+   * — nothing more. The tenantId clause is unconditional in every query and
+   * is never derived from the caller's permissions.
+   */
+  it('a Tenant B user with EVERY permission including LEADS_READ_ALL still cannot see or touch Tenant A data', async () => {
+    if (!dbReady) return;
+    const { tenantB, leadId } = await setUpTwoTenantsWithATenantALead();
+    const { token: superToken } = await createTenantUser(
+      tenantB.tenantId,
+      'maximal@hostile-b.test',
+      Object.values(PERMISSIONS)
+    );
+
+    const list = await request(app).get('/api/leads').set('Authorization', `Bearer ${superToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.leads.map((l) => l._id)).not.toContain(leadId);
+
+    const get = await request(app).get(`/api/leads/${leadId}`).set('Authorization', `Bearer ${superToken}`);
+    expect(get.status).toBe(404);
+
+    const patch = await request(app)
+      .patch(`/api/leads/${leadId}`)
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({ name: 'Cross-tenant hijack' });
+    expect(patch.status).toBe(404);
+
+    const del = await request(app).delete(`/api/leads/${leadId}`).set('Authorization', `Bearer ${superToken}`);
+    expect(del.status).toBe(404);
+
+    const assign = await request(app)
+      .patch(`/api/leads/${leadId}/assignment`)
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({ assignedUserId: null });
+    expect(assign.status).toBe(404);
+
+    const status = await request(app)
+      .patch(`/api/leads/${leadId}/status`)
+      .set('Authorization', `Bearer ${superToken}`)
+      .send({ status: LEAD_STATUS.LOST });
+    expect(status.status).toBe(404);
+
+    // Tenant A's lead is byte-for-byte untouched.
+    const leadAfter = await Lead.findById(leadId);
+    expect(leadAfter).not.toBeNull();
+    expect(leadAfter.name).not.toBe('Cross-tenant hijack');
+    expect(leadAfter.status).toBe(LEAD_STATUS.NEW);
+    expect(leadAfter.assignedUserId).toBeNull();
   });
 });

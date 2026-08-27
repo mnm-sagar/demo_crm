@@ -7,7 +7,7 @@ import Pagination from '../../components/Pagination';
 import StatusBadge from '../../components/StatusBadge';
 import { IconInbox } from '../../components/icons';
 import { formatDate } from '../../utils/format';
-import { PERMISSIONS, ROLES } from '../../utils/constants';
+import { PERMISSION_GROUPS, ROLES, permissionLabel } from '../../utils/constants';
 
 export default function UserListPage() {
   const [users, setUsers] = useState([]);
@@ -75,7 +75,7 @@ export default function UserListPage() {
                 <th>Email</th>
                 <th className="nowrap">Role</th>
                 <th className="nowrap">Status</th>
-                <th className="nowrap">Leads</th>
+                <th className="nowrap">Access</th>
                 <th className="nowrap">Created</th>
                 <th className="nowrap">Actions</th>
               </tr>
@@ -94,7 +94,14 @@ export default function UserListPage() {
               )}
               {users.map((u) => {
                 const isOwner = u.role === ROLES.TENANT_OWNER;
-                const hasLeadAccess = u.permissions?.includes(PERMISSIONS.MANAGE_LEADS);
+                // Summarise the per-user matrix as one badge per module the
+                // user has ANY permission in — the full breakdown lives on
+                // the detail drawer. Derived from PERMISSION_GROUPS so it
+                // never needs updating when a permission is added.
+                const grantedModules = PERMISSION_GROUPS.map((group) => {
+                  const granted = group.permissions.filter((p) => u.permissions?.includes(p));
+                  return { ...group, granted };
+                }).filter((group) => group.granted.length > 0);
                 return (
                   <tr key={u._id}>
                     <td>
@@ -111,8 +118,22 @@ export default function UserListPage() {
                           conditional on the same field TENANT_USER rows use. */}
                       {isOwner ? (
                         <span className="muted small">—</span>
-                      ) : hasLeadAccess ? (
-                        <span className="badge badge-active">Leads</span>
+                      ) : grantedModules.length > 0 ? (
+                        grantedModules.map((group) => (
+                          <span
+                            key={group.module}
+                            className="badge badge-active"
+                            // The count makes the badge meaningful now that a
+                            // module has several distinct permissions; the
+                            // tooltip spells out exactly which ones, so an
+                            // owner scanning the list doesn't have to open
+                            // each drawer to tell "view-only" from "full".
+                            title={group.granted.map(permissionLabel).join(', ')}
+                          >
+                            {group.label.replace(' Management', 's')} {group.granted.length}/
+                            {group.permissions.length}
+                          </span>
+                        ))
                       ) : (
                         <span className="muted small">No access</span>
                       )}
