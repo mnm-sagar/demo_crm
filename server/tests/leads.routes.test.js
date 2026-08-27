@@ -3,15 +3,17 @@
  * wired in routes/leads.routes.js:
  *   authenticate + resolveTenantContext
  *   + requireRole(TENANT_OWNER, TENANT_USER) + requireFeature(LEAD_MANAGEMENT)
- *   + validate + controller
+ *   + requirePermission(MANAGE_LEADS) + validate + controller
  *
  * All models are mocked (Lead/User/Tenant/Subscription/Plan) so this proves
  * the WIRING/ORDER/VALIDATION is correct — both tenant roles can reach
- * leads, a missing LEAD_MANAGEMENT feature is rejected, tenantId is always
- * req.user.tenantId, assignment re-verifies the target user's tenant at
- * write time — without needing a live Mongo. See tests/leads.integration.test.js
- * for the same behavior (plus the CLAUDE.md §14 cross-tenant hostile-test
- * suite) exercised against real Mongo data (RUN_LIVE_DB_TESTS=1 gated, per
+ * leads, a missing LEAD_MANAGEMENT feature is rejected, a TENANT_USER
+ * missing the MANAGE_LEADS permission is rejected even with an active plan,
+ * tenantId is always req.user.tenantId, assignment re-verifies the target
+ * user's tenant at write time — without needing a live Mongo. See
+ * tests/leads.integration.test.js for the same behavior (plus the
+ * CLAUDE.md §14 cross-tenant hostile-test suite) exercised against real
+ * Mongo data (RUN_LIVE_DB_TESTS=1 gated, per
  * tests/multitenancy.integration.test.js's documented pattern).
  */
 const request = require('supertest');
@@ -37,7 +39,7 @@ jest.mock('../src/models', () => ({
 const { Lead, User, Tenant, Subscription, Plan } = require('../src/models');
 const app = require('../src/app');
 const { signAccessToken } = require('../src/utils/jwt');
-const { ROLES, SUBSCRIPTION_STATUS, FEATURES, LEAD_STATUS } = require('../src/utils/constants');
+const { ROLES, SUBSCRIPTION_STATUS, FEATURES, LEAD_STATUS, PERMISSIONS } = require('../src/utils/constants');
 
 function makeListQuery(result) {
   const q = {
@@ -81,8 +83,33 @@ function mockUserManagementOnlySubscription() {
   Plan.findById.mockResolvedValue({ _id: 'planUM', isActive: true, features: [FEATURES.USER_MANAGEMENT] });
 }
 
+// TENANT_OWNER's own access is never gated by `permissions` (requirePermission
+// passes it unconditionally), so it deliberately carries no permissions field
+// here — proving that omission doesn't matter for an owner.
 const owner = { _id: 'owner1', role: ROLES.TENANT_OWNER, tenantId: 'tenantA', isActive: true, tokenVersion: 0 };
-const teamMember = { _id: 'user1', role: ROLES.TENANT_USER, tenantId: 'tenantA', isActive: true, tokenVersion: 0 };
+// Has MANAGE_LEADS — represents the backfilled/default case (see
+// controllers/users.controller.js's createUser default and
+// multitenancy-security's live-data backfill) so every pre-existing test
+// below that exercises a TENANT_USER's leads access keeps its original
+// meaning unchanged.
+const teamMember = {
+  _id: 'user1',
+  role: ROLES.TENANT_USER,
+  tenantId: 'tenantA',
+  isActive: true,
+  tokenVersion: 0,
+  permissions: [PERMISSIONS.MANAGE_LEADS],
+};
+// Same tenant/plan access as teamMember, but explicitly lacks MANAGE_LEADS —
+// used by the requirePermission wiring tests below.
+const restrictedTeamMember = {
+  _id: 'user2',
+  role: ROLES.TENANT_USER,
+  tenantId: 'tenantA',
+  isActive: true,
+  tokenVersion: 0,
+  permissions: [],
+};
 
 afterEach(() => {
   jest.clearAllMocks();
@@ -112,6 +139,37 @@ describe('GET /api/leads — middleware chain', () => {
     const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(owner)}`);
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('FEATURE_NOT_AVAILABLE');
+  });
+
+  it('rejects a TENANT_USER without MANAGE_LEADS with 403 PERMISSION_DENIED, even with an active Full CRM subscription (requireFeature passes, requirePermission still rejects)', async () => {
+    mockAuthenticatedUser(restrictedTeamMember);
+    mockTenant();
+    // Full CRM plan (LEAD_MANAGEMENT + USER_MANAGEMENT) — proves the
+    // rejection comes from requirePermission, not requireFeature.
+    Subscription.findOne.mockReturnValue(
+      mockSortable({ _id: 'subFull', status: SUBSCRIPTION_STATUS.ACTIVE, endDate: null, planId: 'planFull' })
+    );
+    Plan.findById.mockResolvedValue({
+      _id: 'planFull',
+      isActive: true,
+      features: [FEATURES.LEAD_MANAGEMENT, FEATURES.USER_MANAGEMENT],
+    });
+
+    const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(restrictedTeamMember)}`);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('PERMISSION_DENIED');
+    expect(Lead.find).not.toHaveBeenCalled();
+  });
+
+  it('allows a TENANT_OWNER through even with an empty/missing permissions array (owner is never gated by requirePermission)', async () => {
+    mockAuthenticatedUser(owner);
+    mockTenant();
+    mockLeadManagementSubscription();
+    Lead.find.mockReturnValue(makeListQuery([]));
+    Lead.countDocuments.mockResolvedValue(0);
+
+    const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenFor(owner)}`);
+    expect(res.status).toBe(200);
   });
 
   it('allows both TENANT_OWNER and TENANT_USER on a LEAD_MANAGEMENT plan (no assigned-to-me restriction)', async () => {

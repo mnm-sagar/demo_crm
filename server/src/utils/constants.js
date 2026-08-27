@@ -19,6 +19,19 @@ const FEATURES = Object.freeze({
   USER_MANAGEMENT: 'USER_MANAGEMENT',
 });
 
+// Per-user permission layer (User.permissions: [String], docs/ARCHITECTURE.md
+// §2/§8 ambiguity #5 — revised by multitenancy-security per the original
+// assignment brief's "Role/permission-based authorization middleware" and
+// "assign allowed roles/permissions" requirements). Deliberately minimal:
+// User Management stays TENANT_OWNER-only (unchanged) — this only gates
+// whether a TENANT_USER can reach the Leads module their tenant's plan
+// already includes. requireFeature (plan-level) always runs first;
+// requirePermission (user-level, within that plan) runs after it and can
+// only narrow a TENANT_USER's access, never widen it beyond the plan.
+const PERMISSIONS = Object.freeze({
+  MANAGE_LEADS: 'MANAGE_LEADS',
+});
+
 // docs/ARCHITECTURE.md §2 addition — mirrors CLAUDE.md §7's stated
 // PENDING_PAYMENT -> ACTIVE state machine; SUSPENDED is reserved for
 // Super Admin deactivation (PATCH /api/admin/tenants/:id/status).
@@ -59,6 +72,7 @@ const LEAD_STATUS = Object.freeze({
 module.exports = {
   ROLES,
   FEATURES,
+  PERMISSIONS,
   TENANT_STATUS,
   SUBSCRIPTION_STATUS,
   PAYMENT_STATUS,

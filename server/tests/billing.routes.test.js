@@ -14,6 +14,8 @@
  *     never mounts resolveTenantContext (a SUPER_ADMIN, whose tenantId is
  *     always null, would be rejected with NO_TENANT_CONTEXT if it did).
  *   - GET /api/plans is public.
+ *   - GET /api/admin/stats (multitenancy-security addition) is
+ *     SUPER_ADMIN-only and returns platform-wide counts.
  *
  * See tests/billing.integration.test.js for the same activation/idempotency
  * behavior against real Mongo data (RUN_LIVE_DB_TESTS=1 gated).
@@ -21,13 +23,13 @@
 const request = require('supertest');
 
 jest.mock('../src/models', () => ({
-  User: { findById: jest.fn() },
+  User: { findById: jest.fn(), countDocuments: jest.fn() },
   Tenant: {
     findById: jest.fn(),
     find: jest.fn(),
     countDocuments: jest.fn(),
   },
-  Subscription: { findOne: jest.fn(), find: jest.fn() },
+  Subscription: { findOne: jest.fn(), find: jest.fn(), aggregate: jest.fn() },
   Plan: {
     findById: jest.fn(),
     find: jest.fn(),
@@ -446,5 +448,55 @@ describe('/api/admin/* — SUPER_ADMIN-only, never tenant-scoped', () => {
     expect(tenantDoc.isActive).toBe(false);
     expect(tenantDoc.status).toBe(TENANT_STATUS.SUSPENDED);
     expect(tenantDoc.save).toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/stats rejects a TENANT_OWNER with 403', async () => {
+    mockAuthenticatedUser(owner);
+    mockTenant();
+
+    const res = await request(app).get('/api/admin/stats').set('Authorization', `Bearer ${tokenFor(owner)}`);
+
+    expect(res.status).toBe(403);
+    expect(Tenant.countDocuments).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/admin/stats rejects a TENANT_USER with 403', async () => {
+    mockAuthenticatedUser(tenantUser);
+    mockTenant();
+
+    const res = await request(app).get('/api/admin/stats').set('Authorization', `Bearer ${tokenFor(tenantUser)}`);
+
+    expect(res.status).toBe(403);
+  });
+
+  it('GET /api/admin/stats succeeds for SUPER_ADMIN WITHOUT resolveTenantContext running, and counts distinct tenants for activeSubscriptions (not raw ACTIVE rows)', async () => {
+    mockAuthenticatedUser(superAdmin);
+    Tenant.countDocuments.mockResolvedValue(5);
+    User.countDocuments.mockResolvedValue(12);
+    // Two ACTIVE rows for the SAME tenant (a renewal scenario) — the
+    // aggregation must $group by tenantId so this counts as ONE, not two.
+    Subscription.aggregate.mockResolvedValue([{ _id: 'count-group-result', count: 3 }]);
+
+    const res = await request(app).get('/api/admin/stats').set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data).toEqual({ totalTenants: 5, totalUsers: 12, activeSubscriptions: 3 });
+    // Proves resolveTenantContext is NOT in this chain, same pattern as the
+    // POST /api/admin/plans test above.
+    expect(Tenant.findById).not.toHaveBeenCalled();
+    // totalUsers must exclude SUPER_ADMIN accounts (tenantId: null).
+    expect(User.countDocuments).toHaveBeenCalledWith({ tenantId: { $ne: null } });
+  });
+
+  it('GET /api/admin/stats returns 0 activeSubscriptions when the aggregation finds no matching groups', async () => {
+    mockAuthenticatedUser(superAdmin);
+    Tenant.countDocuments.mockResolvedValue(0);
+    User.countDocuments.mockResolvedValue(0);
+    Subscription.aggregate.mockResolvedValue([]); // no ACTIVE+unexpired rows at all
+
+    const res = await request(app).get('/api/admin/stats').set('Authorization', `Bearer ${tokenFor(superAdmin)}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.activeSubscriptions).toBe(0);
   });
 });

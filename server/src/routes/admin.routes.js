@@ -8,19 +8,23 @@ const { createPlanSchema, updatePlanSchema, planStatusSchema } = require('../val
 const { listTenantsQuerySchema, tenantStatusSchema } = require('../validators/tenant.validator');
 const planAdminController = require('../controllers/planAdmin.controller');
 const tenantAdminController = require('../controllers/tenantAdmin.controller');
+const adminStatsController = require('../controllers/adminStats.controller');
 
 /**
  * Owned by billing-razorpay (plan CRUD, and tenant management picked up
- * from multitenancy-security — see controllers/tenantAdmin.controller.js).
- * requireRole('SUPER_ADMIN') on every handler here, deliberately WITHOUT
- * resolveTenantContext or requireFeature (docs/ARCHITECTURE.md §5 rule 6) —
- * this router must never accidentally inherit a tenant filter, and no
- * tenant role can ever reach it (requireRole rejects before any handler
- * code runs).
+ * from multitenancy-security — see controllers/tenantAdmin.controller.js),
+ * plus the platform overview stats endpoint (also multitenancy-security —
+ * see controllers/adminStats.controller.js). requireRole('SUPER_ADMIN') on
+ * every handler here, deliberately WITHOUT resolveTenantContext or
+ * requireFeature (docs/ARCHITECTURE.md §5 rule 6) — this router must never
+ * accidentally inherit a tenant filter, and no tenant role can ever reach
+ * it (requireRole rejects before any handler code runs).
  */
 const router = express.Router();
 
 const superAdminOnly = [...authenticate, requireRole(ROLES.SUPER_ADMIN)];
+
+router.get('/stats', ...superAdminOnly, adminStatsController.getStats);
 
 router.get('/plans', ...superAdminOnly, planAdminController.listAllPlans);
 router.post('/plans', ...superAdminOnly, validate(createPlanSchema), planAdminController.createPlan);

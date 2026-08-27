@@ -265,6 +265,13 @@ Tenants (Super Admin)
   GET    /api/admin/tenants             auth + requireRole(SUPER_ADMIN)
   GET    /api/admin/tenants/:id         auth + requireRole(SUPER_ADMIN)
   PATCH  /api/admin/tenants/:id/status  auth + requireRole(SUPER_ADMIN)
+  GET    /api/admin/stats               auth + requireRole(SUPER_ADMIN)
+                                         -> { totalTenants, totalUsers, activeSubscriptions }
+                                         (multitenancy-security addition, per the
+                                         original brief's Super Admin overview
+                                         requirement; activeSubscriptions counts
+                                         DISTINCT tenants with a genuinely
+                                         ACTIVE+unexpired subscription, not raw rows)
 
 Billing
   POST   /api/billing/create-order      auth + requireRole(TENANT_OWNER)
@@ -284,6 +291,11 @@ Tenant Users                            auth + resolveTenantContext + requireRol
 Leads                                   auth + resolveTenantContext
                                          + requireRole(TENANT_OWNER, TENANT_USER)
                                          + requireFeature(LEAD_MANAGEMENT)
+                                         + requirePermission(MANAGE_LEADS)
+                                         (multitenancy-security addition — see
+                                         Ambiguities Resolved #5. TENANT_OWNER
+                                         always passes; a TENANT_USER needs
+                                         MANAGE_LEADS in its own permissions array)
   GET    /api/leads
   POST   /api/leads
   GET    /api/leads/:id
@@ -365,12 +377,30 @@ criterion. No new requirements are introduced.
    principle extended to the owner role itself, which keeps tenant
    admin structure simple.
 
-5. **`User.permissions: [string]` (§3).** No further requirement
+5. **`User.permissions: [string]` (§3).** ~~No further requirement
    elaborates a granular permission system. Resolution: keep the field
    for forward-compatibility but do not build a permissions engine —
    role (`SUPER_ADMIN`/`TENANT_OWNER`/`TENANT_USER`) plus
    `requireFeature` are the sole authorization axes in scope, per "do
-   not over-engineer" (§0).
+   not over-engineer" (§0).~~ **Revised by multitenancy-security**: the
+   original assignment brief (not just CLAUDE.md's summary of it)
+   explicitly requires "Role/permission-based authorization middleware"
+   and lets a Tenant Owner "assign allowed roles/permissions" to tenant
+   users, so this field is no longer speculative. A minimal
+   `requirePermission(permission)` middleware
+   (`middleware/requirePermission.js`) now runs after `requireFeature` on
+   the Leads chain only (`PERMISSIONS.MANAGE_LEADS` —
+   `utils/constants.js`): `TENANT_OWNER` always passes unconditionally
+   (the owner IS the account); `TENANT_USER` passes only if its
+   `permissions` array includes the permission, else `403
+   PERMISSION_DENIED`. It is strictly a per-user *narrowing* layer under
+   the existing plan-level `requireFeature` gate — it can never grant a
+   `TENANT_USER` something their tenant's plan doesn't already include,
+   and User Management stays `TENANT_OWNER`-only exactly as before (that
+   decision is unchanged). `POST /api/users` defaults `permissions` to
+   `[MANAGE_LEADS]` when omitted (preserves pre-existing behavior); a live
+   one-off backfill set the same default on every pre-existing
+   `TENANT_USER` row that had `permissions: []`.
 
 6. **Is `User.email` unique per-tenant or globally?** §9's `/login` takes
    no tenant selector, implying one global identity space. Resolution:

@@ -21,7 +21,7 @@ const catchAsync = require('../utils/catchAsync');
 const { sendSuccess } = require('../utils/apiResponse');
 const sanitizeUser = require('../utils/sanitizeUser');
 const { User } = require('../models');
-const { ROLES } = require('../utils/constants');
+const { ROLES, PERMISSIONS } = require('../utils/constants');
 const {
   listTenantScoped,
   countTenantScoped,
@@ -71,9 +71,17 @@ const listUsers = catchAsync(async (req, res) => {
  * body cannot supply role or tenantId at all (validators/user.validator.js
  * has no such fields), so there is nothing to "reject", the elevation
  * vector doesn't exist at the schema level.
+ *
+ * `permissions` (multitenancy-security addition — see utils/constants.js
+ * PERMISSIONS, middleware/requirePermission.js): when the caller omits it,
+ * default to `[MANAGE_LEADS]` so a Tenant Owner who doesn't think about
+ * permissions at all gets exactly today's pre-existing behavior (every
+ * TENANT_USER could already reach Leads) — this is a backward-compatibility
+ * default, not a privilege grant. An owner who passes an explicit array
+ * (including `[]`) gets exactly that array, unmodified.
  */
 const createUser = catchAsync(async (req, res) => {
-  const { name, email, password } = req.body;
+  const { name, email, password, permissions } = req.body;
   const tenantId = req.user.tenantId;
 
   const existing = await User.findOne({ email }).select('_id');
@@ -91,6 +99,7 @@ const createUser = catchAsync(async (req, res) => {
       passwordHash,
       role: ROLES.TENANT_USER,
       tenantId,
+      permissions: permissions === undefined ? [PERMISSIONS.MANAGE_LEADS] : permissions,
       isActive: true,
     });
   } catch (err) {
@@ -117,9 +126,13 @@ const getUser = catchAsync(async (req, res) => {
 });
 
 /**
- * PATCH /api/users/:id — general edit (name/email only; see
+ * PATCH /api/users/:id — general edit (name/email/permissions; see
  * validators/user.validator.js's updateUserSchema for why role/tenantId/
- * password are excluded). Owner-protected (see assertNotOwner).
+ * password are excluded). Owner-protected (see assertNotOwner) — the target
+ * can never be the tenant owner, so this can never be used to gate/ungate
+ * the owner's own access (requirePermission.js never checks permissions for
+ * TENANT_OWNER anyway). `req.body.permissions`, when present, passes
+ * straight through updateByIdTenantScoped like any other field.
  */
 const updateUser = catchAsync(async (req, res) => {
   const target = await findByIdTenantScoped(User, req.params.id, req.user.tenantId);
