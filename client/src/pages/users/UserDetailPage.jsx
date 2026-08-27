@@ -6,7 +6,7 @@ import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import StatusBadge from '../../components/StatusBadge';
 import { formatDateTime } from '../../utils/format';
-import { ROLES } from '../../utils/constants';
+import { PERMISSIONS, ROLES } from '../../utils/constants';
 
 export default function UserDetailPage() {
   const { id } = useParams();
@@ -15,6 +15,7 @@ export default function UserDetailPage() {
 
   const [targetUser, setTargetUser] = useState(null);
   const [form, setForm] = useState({ name: '', email: '' });
+  const [canManageLeads, setCanManageLeads] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [saveError, setSaveError] = useState(null);
@@ -33,6 +34,7 @@ export default function UserDetailPage() {
       .then((data) => {
         setTargetUser(data.user);
         setForm({ name: data.user.name, email: data.user.email });
+        setCanManageLeads(Boolean(data.user.permissions?.includes(PERMISSIONS.MANAGE_LEADS)));
       })
       .catch((err) => setError(err))
       .finally(() => setLoading(false));
@@ -51,8 +53,12 @@ export default function UserDetailPage() {
     setSaveError(null);
     setSaving(true);
     try {
-      const data = await usersApi.update(id, form);
+      const data = await usersApi.update(id, {
+        ...form,
+        permissions: canManageLeads ? [PERMISSIONS.MANAGE_LEADS] : [],
+      });
       setTargetUser(data.user);
+      setCanManageLeads(Boolean(data.user.permissions?.includes(PERMISSIONS.MANAGE_LEADS)));
       refreshUsers?.();
     } catch (err) {
       // Backend also enforces this (403 CANNOT_MODIFY_OWNER) — the owner
@@ -128,6 +134,17 @@ export default function UserDetailPage() {
               Email
               <input type="email" name="email" value={form.email} onChange={handleChange} />
             </label>
+            <fieldset>
+              <legend>Access</legend>
+              <label className="checkbox-option">
+                <input
+                  type="checkbox"
+                  checked={canManageLeads}
+                  onChange={(e) => setCanManageLeads(e.target.checked)}
+                />
+                Can manage leads
+              </label>
+            </fieldset>
             <div className="form-actions">
               <button type="submit" disabled={saving}>
                 {saving ? 'Saving…' : 'Save changes'}

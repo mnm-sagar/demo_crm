@@ -43,7 +43,7 @@ export default function LoginPage() {
     try {
       const me = await login(form.email, form.password);
       if (me.user.role === ROLES.SUPER_ADMIN) {
-        navigate('/admin/plans', { replace: true });
+        navigate('/admin', { replace: true });
       } else if (me.user.role === ROLES.TENANT_OWNER && !isSubscriptionActive(me.subscription)) {
         // Owner registered but never finished payment (or it lapsed) —
         // send them straight back to the payment step.

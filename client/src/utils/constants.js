@@ -13,4 +13,11 @@ export const FEATURES = {
   USER_MANAGEMENT: 'USER_MANAGEMENT',
 };
 
+// Per-user permission layer (User.permissions: [string]) — mirrors
+// server/src/utils/constants.js's PERMISSIONS. Currently only MANAGE_LEADS
+// exists; see utils/format.js's hasPermission().
+export const PERMISSIONS = {
+  MANAGE_LEADS: 'MANAGE_LEADS',
+};
+
 export const LEAD_STATUS = ['NEW', 'CONTACTED', 'QUALIFIED', 'CONVERTED', 'LOST'];

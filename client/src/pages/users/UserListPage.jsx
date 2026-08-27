@@ -7,7 +7,7 @@ import Pagination from '../../components/Pagination';
 import StatusBadge from '../../components/StatusBadge';
 import { IconInbox } from '../../components/icons';
 import { formatDate } from '../../utils/format';
-import { ROLES } from '../../utils/constants';
+import { PERMISSIONS, ROLES } from '../../utils/constants';
 
 export default function UserListPage() {
   const [users, setUsers] = useState([]);
@@ -75,6 +75,7 @@ export default function UserListPage() {
                 <th>Email</th>
                 <th className="nowrap">Role</th>
                 <th className="nowrap">Status</th>
+                <th className="nowrap">Leads</th>
                 <th className="nowrap">Created</th>
                 <th className="nowrap">Actions</th>
               </tr>
@@ -82,7 +83,7 @@ export default function UserListPage() {
             <tbody>
               {users.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="table-empty">
+                  <td colSpan={7} className="table-empty">
                     <div className="table-empty-inner">
                       <IconInbox size={26} />
                       <p>No users yet.</p>
@@ -93,6 +94,7 @@ export default function UserListPage() {
               )}
               {users.map((u) => {
                 const isOwner = u.role === ROLES.TENANT_OWNER;
+                const hasLeadAccess = u.permissions?.includes(PERMISSIONS.MANAGE_LEADS);
                 return (
                   <tr key={u._id}>
                     <td>
@@ -102,6 +104,18 @@ export default function UserListPage() {
                     <td className="nowrap">{u.role.replace('_', ' ')}</td>
                     <td className="nowrap">
                       <StatusBadge active={u.isActive} />
+                    </td>
+                    <td className="nowrap">
+                      {/* Owner access is unconditional (see requirePermission.js) —
+                          showing a badge on that row would misleadingly imply it's
+                          conditional on the same field TENANT_USER rows use. */}
+                      {isOwner ? (
+                        <span className="muted small">—</span>
+                      ) : hasLeadAccess ? (
+                        <span className="badge badge-active">Leads</span>
+                      ) : (
+                        <span className="muted small">No access</span>
+                      )}
                     </td>
                     <td className="nowrap">{formatDate(u.createdAt)}</td>
                     <td className="nowrap">

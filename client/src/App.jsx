@@ -18,11 +18,12 @@ import LeadDetailPage from './pages/leads/LeadDetailPage';
 import UserListPage from './pages/users/UserListPage';
 import UserNewPage from './pages/users/UserNewPage';
 import UserDetailPage from './pages/users/UserDetailPage';
+import AdminDashboardPage from './pages/admin/AdminDashboardPage';
 import AdminPlansPage from './pages/admin/AdminPlansPage';
 import AdminTenantsPage from './pages/admin/AdminTenantsPage';
 import AdminPaymentsPage from './pages/admin/AdminPaymentsPage';
 
-import { FEATURES, ROLES } from './utils/constants';
+import { FEATURES, PERMISSIONS, ROLES } from './utils/constants';
 
 export default function App() {
   return (
@@ -47,7 +48,7 @@ export default function App() {
                 overlaying the still-mounted list, instead of replacing the
                 whole page. Closing the drawer navigates back to the bare
                 /leads URL. */}
-            <Route element={<FeatureRoute feature={FEATURES.LEAD_MANAGEMENT} />}>
+            <Route element={<FeatureRoute feature={FEATURES.LEAD_MANAGEMENT} permission={PERMISSIONS.MANAGE_LEADS} />}>
               <Route path="/leads" element={<LeadListPage />}>
                 <Route path="new" element={<LeadNewPage />} />
                 <Route path=":id" element={<LeadDetailPage />} />
@@ -64,6 +65,7 @@ export default function App() {
             </Route>
 
             <Route element={<RoleRoute roles={[ROLES.SUPER_ADMIN]} />}>
+              <Route path="/admin" element={<AdminDashboardPage />} />
               <Route path="/admin/plans" element={<AdminPlansPage />} />
               <Route path="/admin/tenants" element={<AdminTenantsPage />} />
               <Route path="/admin/payments" element={<AdminPaymentsPage />} />

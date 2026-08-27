@@ -1,6 +1,6 @@
-import { Link, Outlet } from 'react-router-dom';
+import { Link, Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { hasFeature, isSubscriptionActive } from '../utils/format';
+import { hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
 
 /**
@@ -18,8 +18,21 @@ import { ROLES } from '../utils/constants';
  * So this must check subscription activity too, not just plan.features,
  * or a tenant that never finished payment would see Leads/Users as
  * unlocked in the UI while the backend correctly 403s every call.
+ *
+ * `permission` (optional) mirrors the backend's per-user narrowing layer —
+ * requirePermission runs AFTER requireFeature server-side (docs/
+ * ARCHITECTURE.md §6, middleware/requirePermission.js), so it's checked
+ * here only once the plan-level checks above have already passed. A
+ * TENANT_OWNER is always unaffected (hasPermission short-circuits true for
+ * it); a TENANT_USER whose own `permissions` array lacks it is redirected
+ * to /dashboard instead of shown a banner — unlike the plan-level failures
+ * above (which an owner can self-serve fix via /payment or /pricing), a
+ * TENANT_USER has no self-service fix for an owner-granted permission, and
+ * the sidebar already explains why the module is locked (AppLayout's "Ask
+ * your admin for access" tooltip), so a dedicated error page here would
+ * just be a confusing dead end for a direct-URL visit.
  */
-export default function FeatureRoute({ feature }) {
+export default function FeatureRoute({ feature, permission }) {
   const { plan, subscription, user } = useAuth();
 
   if (!isSubscriptionActive(subscription)) {
@@ -44,6 +57,10 @@ export default function FeatureRoute({ feature }) {
         </div>
       </div>
     );
+  }
+
+  if (permission && !hasPermission(user, permission)) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return <Outlet />;

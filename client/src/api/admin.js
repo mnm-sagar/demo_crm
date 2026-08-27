@@ -1,6 +1,10 @@
 import api from './client';
 
 export const adminApi = {
+  // Platform-wide overview (GET /api/admin/stats — SUPER_ADMIN only):
+  // { totalTenants, totalUsers, activeSubscriptions }. See AdminDashboardPage.
+  getStats: () => api.get('/admin/stats'),
+
   // ALL plans (active + inactive) — distinct from the public plansApi.list(),
   // which only returns active ones. Lets the admin page show and reactivate
   // a plan after deactivating it.

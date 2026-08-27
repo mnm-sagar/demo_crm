@@ -1,3 +1,5 @@
+import { ROLES } from './constants';
+
 export function formatDate(value) {
   if (!value) return '—';
   const d = new Date(value);
@@ -47,6 +49,21 @@ export function daysUntil(value) {
   if (Number.isNaN(d.getTime())) return null;
   const msPerDay = 1000 * 60 * 60 * 24;
   return Math.ceil((d.getTime() - Date.now()) / msPerDay);
+}
+
+// Per-user permission check (User.permissions: [string]) — mirrors
+// server/src/middleware/requirePermission.js exactly, so the sidebar,
+// dashboard, and route guards never disagree with each other or with the
+// backend: a TENANT_OWNER always passes unconditionally (the owner IS the
+// tenant account — its own `permissions` array is never consulted), a
+// TENANT_USER passes only if its own `permissions` array includes
+// `permission`. This is UX-only, same as hasFeature/isSubscriptionActive
+// above — the backend's requirePermission is the real enforcement point
+// regardless of what this returns.
+export function hasPermission(user, permission) {
+  if (!user) return false;
+  if (user.role === ROLES.TENANT_OWNER) return true;
+  return Array.isArray(user.permissions) && user.permissions.includes(permission);
 }
 
 export function isSubscriptionActive(subscription) {

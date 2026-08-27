@@ -5,8 +5,8 @@ import { leadsApi } from '../api/leads';
 import { usersApi } from '../api/users';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
-import { daysUntil, formatDate, formatMoney, hasFeature, isSubscriptionActive } from '../utils/format';
-import { FEATURES, LEAD_STATUS, ROLES } from '../utils/constants';
+import { daysUntil, formatDate, formatMoney, hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
+import { FEATURES, LEAD_STATUS, PERMISSIONS, ROLES } from '../utils/constants';
 import {
   IconCheckCircle,
   IconLock,
@@ -51,12 +51,15 @@ export default function DashboardPage() {
   const isOwner = user?.role === ROLES.TENANT_OWNER;
 
   // Mirrors AppLayout's nav-gating exactly (same primitives: isSubscriptionActive,
-  // hasFeature, ROLES) — Users additionally requires TENANT_OWNER server-side
-  // (RoleRoute + the backend's own role check), so a TENANT_USER on a Full CRM
-  // tenant must not be told this module is "available" to them.
+  // hasFeature, hasPermission, ROLES) — so the dashboard and sidebar never
+  // disagree with each other. Users additionally requires TENANT_OWNER
+  // server-side (RoleRoute + the backend's own role check), so a TENANT_USER
+  // on a Full CRM tenant must not be told this module is "available" to them.
+  // Leads additionally requires the per-user MANAGE_LEADS permission for a
+  // TENANT_USER (a TENANT_OWNER is always unaffected — see hasPermission).
   const leadsIncludedInPlan = hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
   const usersIncludedInPlan = hasFeature(plan, FEATURES.USER_MANAGEMENT);
-  const canSeeLeads = active && leadsIncludedInPlan;
+  const canSeeLeads = active && leadsIncludedInPlan && hasPermission(user, PERMISSIONS.MANAGE_LEADS);
   const canSeeUsers = active && usersIncludedInPlan && isOwner;
 
   useEffect(() => {
@@ -279,7 +282,7 @@ export default function DashboardPage() {
                     </>
                   )}
                 </p>
-              ) : (
+              ) : !leadsIncludedInPlan ? (
                 <p className="muted">
                   Lead Management isn't included in your current plan.
                   {isOwner && (
@@ -289,6 +292,11 @@ export default function DashboardPage() {
                     </>
                   )}
                 </p>
+              ) : (
+                // Plan includes it, but this TENANT_USER's own permissions
+                // don't (hasPermission) — matches AppLayout's sidebar tooltip
+                // wording so the two surfaces never disagree.
+                <p className="muted">Ask your admin for access to Lead Management.</p>
               )}
             </div>
           )}
@@ -306,13 +314,15 @@ export default function DashboardPage() {
                 <p className="module-row-hint">
                   {!active
                     ? 'Requires an active subscription'
-                    : leadsIncludedInPlan
-                      ? 'Included in your plan'
-                      : isOwner
+                    : !leadsIncludedInPlan
+                      ? isOwner
                         ? <>
                             Not in your plan · <Link to="/pricing">Upgrade</Link>
                           </>
-                        : 'Not included in your plan'}
+                        : 'Not included in your plan'
+                      : canSeeLeads
+                        ? 'Included in your plan'
+                        : 'Ask your admin for access'}
                 </p>
               </div>
             </div>

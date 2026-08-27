@@ -1,7 +1,7 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
-import { hasFeature, isSubscriptionActive } from '../utils/format';
-import { FEATURES, ROLES } from '../utils/constants';
+import { hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
+import { FEATURES, PERMISSIONS, ROLES } from '../utils/constants';
 import {
   IconDashboard,
   IconLeads,
@@ -19,6 +19,14 @@ import {
  * tenant's plan doesn't include render locked (with a lock icon), not
  * shown-but-broken — this is UX polish only, the backend independently
  * rejects any direct API call regardless of what nav we render.
+ *
+ * Leads is additionally gated per-user (hasPermission/MANAGE_LEADS): a
+ * TENANT_OWNER is always unaffected, but a TENANT_USER whose own
+ * `permissions` array lacks MANAGE_LEADS sees Leads locked even on a plan
+ * that includes Lead Management — same visual treatment, a distinct
+ * tooltip ("Ask your admin for access" vs. the plan-upgrade wording) so the
+ * two lock reasons aren't conflated. Mirrors the backend's requirePermission
+ * middleware exactly (see utils/format.js's hasPermission).
  */
 export default function AppLayout() {
   const { user, tenant, plan, subscription, logout } = useAuth();
@@ -31,7 +39,14 @@ export default function AppLayout() {
   // locking must also require an active subscription (see
   // routes/FeatureRoute.jsx's header comment for the same reasoning).
   const subscriptionActive = isSubscriptionActive(subscription);
-  const canSeeLeads = subscriptionActive && hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
+  // Plan-level access (subscription + plan.features) is a separate axis from
+  // per-user access (User.permissions) — mirrors the backend chain exactly:
+  // requireFeature (plan-level) runs before requirePermission (user-level,
+  // TENANT_OWNER always passes, TENANT_USER needs MANAGE_LEADS). Kept
+  // separate here (rather than one combined boolean) so the locked-state
+  // tooltip below can tell the two failure reasons apart.
+  const leadsIncludedInPlan = subscriptionActive && hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
+  const canSeeLeads = leadsIncludedInPlan && hasPermission(user, PERMISSIONS.MANAGE_LEADS);
   const canSeeUsers = isTenantOwner && subscriptionActive && hasFeature(plan, FEATURES.USER_MANAGEMENT);
 
   async function handleLogout() {
@@ -62,7 +77,10 @@ export default function AppLayout() {
                   <span className="app-nav-label">Leads</span>
                 </NavLink>
               ) : (
-                <span className="app-nav-link app-nav-link-locked" title="Not included in your current plan">
+                <span
+                  className="app-nav-link app-nav-link-locked"
+                  title={leadsIncludedInPlan ? 'Ask your admin for access' : 'Not included in your current plan'}
+                >
                   <IconLeads size={18} />
                   <span className="app-nav-label">Leads</span>
                   <IconLock size={13} className="app-nav-lock" />
@@ -88,6 +106,10 @@ export default function AppLayout() {
           {isSuperAdmin && (
             <>
               <span className="app-nav-group-label">Platform</span>
+              <NavLink to="/admin" end className="app-nav-link">
+                <IconDashboard size={18} />
+                <span className="app-nav-label">Dashboard</span>
+              </NavLink>
               <NavLink to="/admin/plans" className="app-nav-link">
                 <IconPlans size={18} />
                 <span className="app-nav-label">Plans</span>
