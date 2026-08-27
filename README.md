@@ -33,11 +33,10 @@ request/response proof), see **[docs/QA_REPORT.md](docs/QA_REPORT.md)**.
 ## 2. Setup
 
 ```bash
-# 1. Install every dependency. server/ and client/ are both npm
-#    workspaces of this root package, so this one command covers both and
-#    puts everything in a single root node_modules/ — there is no
-#    per-package install step and no second lockfile.
-npm install
+# 1. Install dependencies. server/ and client/ are independent packages,
+#    each with its own node_modules/ and its own lockfile; this convenience
+#    script installs both. (Or run `npm install` inside each folder.)
+npm run setup
 
 # 2. Configure the backend
 cp server/.env.example server/.env
@@ -86,10 +85,9 @@ npm run server:dev            # or: cd server && npm run dev
 npm run client:dev            # or: cd client && npm run dev
 ```
 
-Both are workspace passthroughs defined in the root `package.json`; run
-them from the repo root, or `cd` into the package and use its own script —
-either works, since the dependencies live in the shared root
-`node_modules/`.
+Both are thin passthroughs defined in the root `package.json` (they just run
+the package's own script via `--prefix`); run them from the repo root, or
+`cd` into the package and use its script directly — either works.
 
 Confirm the backend and its DB connection are up:
 

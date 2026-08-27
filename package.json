@@ -3,17 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "description": "Monorepo root for the Warrgyizmorsch multi-tenant SaaS CRM (server/ + client/)",
-  "workspaces": [
-    "server",
-    "client"
-  ],
   "scripts": {
-    "server:dev": "npm run dev --workspace server",
-    "server:start": "npm run start --workspace server",
-    "server:test": "npm run test --workspace server",
-    "server:seed": "npm run seed --workspace server",
-    "client:dev": "npm run dev --workspace client",
-    "client:build": "npm run build --workspace client",
-    "client:preview": "npm run preview --workspace client"
+    "setup": "npm install --prefix server && npm install --prefix client",
+    "server:dev": "npm run dev --prefix server",
+    "server:start": "npm run start --prefix server",
+    "server:test": "npm run test --prefix server",
+    "server:seed": "npm run seed --prefix server",
+    "client:dev": "npm run dev --prefix client",
+    "client:build": "npm run build --prefix client",
+    "client:preview": "npm run preview --prefix client"
   }
 }
