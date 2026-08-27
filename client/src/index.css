@@ -1491,6 +1491,12 @@ button.danger:hover:not(:disabled) {
   gap: var(--space-4);
   margin-bottom: var(--space-5);
 }
+
+/* Section divider on the tenant Billing page, between the subscription
+   summary tiles and the payment-history table. */
+.billing-section-heading {
+  margin: var(--space-6) 0 var(--space-4);
+}
 .stat-tile {
   display: flex;
   align-items: flex-start;

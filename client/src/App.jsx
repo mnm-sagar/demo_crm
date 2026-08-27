@@ -12,6 +12,7 @@ import RegisterPage from './pages/RegisterPage';
 import PaymentPage from './pages/PaymentPage';
 import PaymentSuccessPage from './pages/PaymentSuccessPage';
 import DashboardPage from './pages/DashboardPage';
+import BillingPage from './pages/BillingPage';
 import LeadListPage from './pages/leads/LeadListPage';
 import LeadNewPage from './pages/leads/LeadNewPage';
 import LeadDetailPage from './pages/leads/LeadDetailPage';
@@ -56,6 +57,14 @@ export default function App() {
             </Route>
 
             <Route element={<RoleRoute roles={[ROLES.TENANT_OWNER]} />}>
+              {/* Deliberately NOT behind a FeatureRoute: billing is what
+                  grants features in the first place, so gating it behind one
+                  would be circular (mirrors the backend, which mounts no
+                  requireFeature on /api/billing/* for the same reason). An
+                  owner whose subscription lapsed must still be able to reach
+                  this page to see what happened and pay again. */}
+              <Route path="/billing" element={<BillingPage />} />
+
               <Route element={<FeatureRoute feature={FEATURES.USER_MANAGEMENT} />}>
                 <Route path="/users" element={<UserListPage />}>
                   <Route path="new" element={<UserNewPage />} />

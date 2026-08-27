@@ -100,6 +100,16 @@ export default function AppLayout() {
                     <IconLock size={13} className="app-nav-lock" />
                   </span>
                 ))}
+
+              {/* Owner-only, and never locked by plan/subscription state —
+                  an owner whose subscription lapsed still needs to reach
+                  billing to renew (see App.jsx's route comment). */}
+              {isTenantOwner && (
+                <NavLink to="/billing" className="app-nav-link">
+                  <IconPayments size={18} />
+                  <span className="app-nav-label">Billing</span>
+                </NavLink>
+              )}
             </>
           )}
 
