@@ -1,0 +1,2021 @@
+{
+  "info": {
+    "_postman_id": "b7e4c1a0-5d2f-4a91-9c3e-0a1b2c3d4e5f",
+    "name": "Warrgyizmorsch CRM — Multi-Tenant SaaS API",
+    "description": "# Warrgyizmorsch CRM API\n\nComplete API surface for the multi-tenant SaaS CRM. Every request below is\nlive-runnable against a local backend (`npm run server:dev`, default\n`http://localhost:5050`).\n\n## Quick start\n\n1. Import this collection **and** `warrgyizmorsch-crm.postman_environment.json`,\n   then select the environment (top-right).\n2. Seed the DB once: `npm run server:seed`. It prints a dev-only Super Admin\n   password on its first run — paste that into the `superAdminPassword`\n   environment variable (it is deliberately not committed anywhere).\n3. Run **Plans → List public plans** — it stores `planIdLead` and\n   `planIdFullCrm` automatically.\n4. Run **Auth → Register company (onboarding)** — it stores `token`,\n   `tenantId` and `orderId`.\n5. Everything else inherits `{{token}}` as a bearer token, so it just works.\n\nRequests that create something store its id (`leadId`, `userId`, `planId`,\n`orderId`) into variables, so each folder can be run top-to-bottom with the\nCollection Runner without editing anything by hand.\n\n### Where variables live\n\nThe environment holds **only what you fill in** — `baseUrl`, `superAdminEmail`,\n`superAdminPassword`, `foreignLeadId`. Everything captured at run time (tokens,\nids) lives in **collection** scope.\n\nThat split matters: Postman resolves environment variables *before* collection\nones, so a key sitting in both with an empty environment value would shadow\nwhatever a test script stored — `{{token}}` would keep resolving to `\"\"` even\nafter login succeeded. Keeping the captured keys out of the environment file is\nwhat stops that. The collection also ships working defaults for `baseUrl` and\n`superAdminEmail`, so it runs standalone with no environment selected at all.\n\n## Authentication\n\nCollection-level auth is `Bearer {{token}}`. Public routes override this to\n\"No Auth\"; Super Admin routes override it to `Bearer {{superAdminToken}}`, so\na tenant session and a platform session can be held at the same time.\n\n## Response envelope\n\n```json\n{ \"success\": true,  \"data\": { ... } }\n{ \"success\": false, \"message\": \"Human readable\", \"code\": \"FORBIDDEN\" }\n```\n\n## The three authorization layers\n\nEvery tenant route passes through all three, in this order. A later layer can\nonly ever narrow what an earlier one allowed — never widen it:\n\n| Layer | Middleware | Rejects with |\n|---|---|---|\n| Role — what kind of account is this? | `requireRole` | `403 FORBIDDEN` |\n| Feature — does the tenant's *plan* include this module? | `requireFeature` | `403 FEATURE_NOT_AVAILABLE` |\n| Permission — is this *user* granted this operation? | `requirePermission` | `403 PERMISSION_DENIED` |\n\nA `TENANT_OWNER` always passes the permission layer unconditionally.\n\n## Tenant isolation\n\nNo endpoint anywhere accepts a `tenantId` from the client. Tenant scope is\nalways derived server-side (`JWT → user → user.tenantId`) and folded into the\nsame atomic Mongo query as the id lookup. The **Security checks** folder\ndemonstrates this with expected-failure requests.\n\n(The one apparent exception, `GET /api/admin/payments?tenantId=`, is a display\nfilter on a `SUPER_ADMIN`-only route — that caller has no tenant of their own\nand is already authorised to read every row it can narrow to.)\n\n## Common error codes\n\n`UNAUTHENTICATED` · `TOKEN_REVOKED` · `INACTIVE_USER` · `INVALID_CREDENTIALS` ·\n`FORBIDDEN` · `PERMISSION_DENIED` · `PERMISSION_GRANT_DENIED` ·\n`FEATURE_NOT_AVAILABLE` · `SUBSCRIPTION_REQUIRED` · `NO_TENANT_CONTEXT` ·\n`TENANT_INACTIVE` · `VALIDATION_ERROR` · `LEAD_NOT_FOUND` · `USER_NOT_FOUND` ·\n`TENANT_NOT_FOUND` · `PLAN_NOT_FOUND` · `EMAIL_TAKEN` · `CANNOT_MODIFY_OWNER` ·\n`INVALID_ASSIGNEE` · `INVALID_SIGNATURE` · `RATE_LIMITED`",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "0. Health",
+      "description": "Liveness probe. Mounted at the server root, NOT under `/api`.",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Public. Confirms the process is up **and** that Mongoose actually reached\nthe database — `db.readyState` is 1 when connected.\n\nRun this first when anything else returns a connection error.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.test(\"db connected\", function () { pm.expect(pm.response.json().data.db.readyState).to.eql(1); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "1. Auth",
+      "description": "Registration, login, session teardown, and the current-identity endpoint. Rate-limited as a whole (brute-force protection).",
+      "item": [
+        {
+          "name": "Register company (onboarding)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/register-company",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "register-company"
+              ]
+            },
+            "description": "Public. Creates `Tenant{PENDING_PAYMENT}` + `User{TENANT_OWNER}` +\n`Subscription{PENDING}` inside **one Mongo transaction** (this is why the\nREADME requires a replica set — a standalone `mongod` cannot run it), then\ncreates the Razorpay order and returns it.\n\nThe subscription is deliberately NOT active yet. Nothing is activated until\n`POST /api/billing/verify` checks the signature server-side.\n\n**Body**\n\n| Field | Rule |\n|---|---|\n| `companyName` | required, 1–200 chars |\n| `ownerName` | required, 1–200 chars |\n| `ownerEmail` | required, valid email, globally unique |\n| `password` | required, **min 8 chars** |\n| `planId` | required, 24-hex ObjectId of an active plan |\n\nNote there is no `amount`/`price` field — the server derives the charge from\n`Plan.price` in the database.\n\n**Returns** `201` with `token`, `user`, `tenant`, `subscription`, `plan`, and\n`order: { orderId, amount, currency, keyId }`. `amount` is in paise\n(₹499 → `49900`). Only the Razorpay **key id** is ever sent to the client;\nthe secret never leaves the server.\n\n**Errors** `422 VALIDATION_ERROR` · `409 EMAIL_TAKEN` · `400 INVALID_PLAN`\n\nThis request auto-stores `token`, `tenantId`, and `orderId`. Change the email\nbefore re-running — the address is globally unique.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"companyName\": \"Acme Corp\",\n  \"ownerName\": \"Acme Owner\",\n  \"ownerEmail\": \"owner@acme.test\",\n  \"password\": \"Password123!\",\n  \"planId\": \"{{planIdLead}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var d = pm.response.json().data;",
+                  "pm.collectionVariables.set(\"token\", d.token);",
+                  "pm.collectionVariables.set(\"tenantId\", d.tenant._id);",
+                  "if (d.order) { pm.collectionVariables.set(\"orderId\", d.order.orderId); }",
+                  "pm.test(\"tenant starts PENDING_PAYMENT (registration never activates)\", function () {",
+                  "  pm.expect(d.tenant.status).to.eql(\"PENDING_PAYMENT\");",
+                  "});",
+                  "pm.test(\"subscription starts PENDING\", function () {",
+                  "  pm.expect(d.subscription.status).to.eql(\"PENDING\");",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (tenant owner / tenant user)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Public. Returns a short-lived access JWT plus the sanitized user\n(`passwordHash` is never serialized).\n\nThere is no tenant selector — `email` is globally unique, so one address is\none login identity across the whole platform.\n\n**Errors** `401 INVALID_CREDENTIALS` (the same message for an unknown email and\na wrong password — no user enumeration) · `403 INACTIVE_USER` · `429 RATE_LIMITED`\n\nAuto-stores `token`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"owner@acme.test\",\n  \"password\": \"Password123!\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var d = pm.response.json().data;",
+                  "pm.collectionVariables.set(\"token\", d.token);",
+                  "if (d.user.tenantId) { pm.collectionVariables.set(\"tenantId\", d.user.tenantId); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login (Super Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/login",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "login"
+              ]
+            },
+            "description": "Same endpoint as above — the role comes from the account, not the route.\n\nThe seeded Super Admin has `tenantId: null`. It is a **platform** identity, so\nit is rejected by `resolveTenantContext` on every tenant route\n(`403 NO_TENANT_CONTEXT`) and can only use `/api/admin/*`.\n\nSet `superAdminPassword` in the environment first — `npm run server:seed`\nprints it on its first run and it is intentionally not committed.\n\nStores the result in `superAdminToken` (a **separate** variable from `token`),\nso a tenant session and a platform session can be held simultaneously.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{superAdminEmail}}\",\n  \"password\": \"{{superAdminPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var d = pm.response.json().data;",
+                  "pm.collectionVariables.set(\"superAdminToken\", d.token);",
+                  "pm.test(\"is a SUPER_ADMIN with no tenant\", function () {",
+                  "  pm.expect(d.user.role).to.eql(\"SUPER_ADMIN\");",
+                  "  pm.expect(d.user.tenantId).to.eql(null);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Current identity (me)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "me"
+              ]
+            },
+            "description": "Authenticated. Everything the dashboard needs in one call: the user, their\ntenant, the current subscription, and the plan (with its `features` array).\n\nThe user is re-loaded from the database on every request — the JWT is proof of\nidentity, never the source of authorization truth. A user deactivated a second\nago is rejected here even though their token is still cryptographically valid.\n\n**Errors** `401 UNAUTHENTICATED` · `401 TOKEN_REVOKED` · `403 INACTIVE_USER`"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "Authenticated. Atomically increments `User.tokenVersion`, so every access\ntoken previously issued to this user fails its next request with\n`401 TOKEN_REVOKED`.\n\nDocumented tradeoff: this is a **global** logout — it signs the account out of\nevery device, not just this one. With short-lived access tokens and no refresh\ntoken that is the honest option; a per-session denylist would need a store the\none-day scope does not justify. See ARCHITECTURE.md §3.\n\nRe-run **Login** afterwards, or every later request in this collection returns\n`401 TOKEN_REVOKED`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Plans (public)",
+      "description": "The public pricing catalogue used by the registration page.",
+      "item": [
+        {
+          "name": "List public plans",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "plans"
+              ]
+            },
+            "description": "Public, no auth. Returns **active plans only** — deliberately different from\n`GET /api/admin/plans`, which also returns deactivated ones so a Super Admin\ncan reactivate them.\n\nSeeded plans:\n\n| Plan | Price | Validity | Features |\n|---|---|---|---|\n| Lead Management | ₹499 | 365 days | `LEAD_MANAGEMENT` |\n| Full CRM | ₹1,099 | 365 days | `LEAD_MANAGEMENT`, `USER_MANAGEMENT` |\n\n`price` is in rupees here; the Razorpay order converts to paise server-side.\n\nRun this first — it auto-stores `planIdLead` and `planIdFullCrm` by matching\neach plan's `features` array, so no id has to be pasted by hand.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var plans = pm.response.json().data.plans;",
+                  "var lead = plans.find(function (p) { return p.features.length === 1 && p.features.indexOf(\"LEAD_MANAGEMENT\") > -1; });",
+                  "var full = plans.find(function (p) { return p.features.indexOf(\"USER_MANAGEMENT\") > -1; });",
+                  "if (lead) { pm.collectionVariables.set(\"planIdLead\", lead._id); }",
+                  "if (full) { pm.collectionVariables.set(\"planIdFullCrm\", full._id); }",
+                  "pm.test(\"only active plans are returned\", function () {",
+                  "  pm.expect(plans.every(function (p) { return p.isActive === true; })).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Billing (Razorpay Test Mode)",
+      "description": "Order creation and the server-side signature verification that is the only\nthing able to activate a subscription.\n\nNo `requireFeature` guard exists anywhere in this folder on purpose — billing\nis what *grants* features, so gating it behind one would be circular.",
+      "item": [
+        {
+          "name": "Create order",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/create-order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "create-order"
+              ]
+            },
+            "description": "`TENANT_OWNER` only. Used for renewals and plan upgrades after onboarding\n(registration creates its own first order).\n\nThe body carries **only** `planId` — which plan, never how much it costs. The\nserver re-reads `Plan.price` from the database and derives the amount itself,\nso a tampered price in the client is meaningless. Zod strips unknown keys, so\nan injected `amount`/`price` never even reaches the controller. The\n**Security checks** folder proves this.\n\n**Returns** `201` with `order: { orderId, amount, currency, keyId }` — `amount`\nis in paise (₹1,099 → `109900`). The key **secret**\nis never included.\n\n**Errors** `403 FORBIDDEN` (not the owner) · `404 PLAN_NOT_FOUND` ·\n`422 VALIDATION_ERROR` · `503 RAZORPAY_NOT_CONFIGURED`",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planIdFullCrm}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var d = pm.response.json().data;",
+                  "if (d.order) { pm.collectionVariables.set(\"orderId\", d.order.orderId); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify payment (activates subscription)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "verify"
+              ]
+            },
+            "description": "**The security-critical endpoint.** Authenticated; rate-limited to 20 attempts\nper 15 minutes because it is a payment-abuse vector.\n\nThe server recomputes\n`HMAC_SHA256(order_id + \"|\" + payment_id, RAZORPAY_KEY_SECRET)` and compares it\nto the supplied signature. A subscription is **never** activated from a\nfrontend \"success\" callback alone — if the signature does not match, the\npayment is marked `FAILED` and the tenant stays `PENDING_PAYMENT`.\n\nOn success, and only then: payment → `VERIFIED`, subscription → `ACTIVE` with\n`startDate`/`endDate` (+ `plan.validityDays`), tenant → `ACTIVE`.\n\n**Idempotent.** Replaying the same verified payment returns\n`alreadyVerified: true` with the *same* dates — it never stacks a second\nsubscription period or double-activates.\n\n**Running this by hand:** these three values come from a real Razorpay Checkout\ncallback, so paste them from the browser after paying with test card\n`4111 1111 1111 1111` (any future expiry, any CVV). Anything else is rejected —\nwhich is the point.\n\n**Errors** `400 INVALID_SIGNATURE` · `404 PAYMENT_NOT_FOUND` ·\n`422 VALIDATION_ERROR` · `429 RATE_LIMITED`",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"razorpay_order_id\": \"{{orderId}}\",\n  \"razorpay_payment_id\": \"pay_XXXXXXXXXXXXXX\",\n  \"razorpay_signature\": \"PASTE_SIGNATURE_FROM_CHECKOUT\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "My subscription",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/subscription",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "subscription"
+              ]
+            },
+            "description": "Any tenant role. The tenant's current subscription plus its plan.\n\nResolution prefers a genuinely `ACTIVE`, unexpired row over merely the newest\none — the same logic `requireFeature` uses, so what this reports and what the\nAPI actually allows can never disagree.\n\n**Errors** `403 NO_TENANT_CONTEXT` (Super Admin) · `404 SUBSCRIPTION_NOT_FOUND`"
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "My payment history",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Default 20, max 100"
+                }
+              ]
+            },
+            "description": "`TENANT_OWNER` only — a `TENANT_USER` gets `403 FORBIDDEN`, since billing\nhistory is account-level, not operational data.\n\nAlways scoped to the caller's own tenant. The platform-wide equivalent is\n`GET /api/admin/payments` (Super Admin only)."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. Leads",
+      "description": "Tenant-scoped lead management.\n\nBase chain on every route: `authenticate` → `resolveTenantContext` →\n`requireRole(TENANT_OWNER, TENANT_USER)` → `requireFeature(LEAD_MANAGEMENT)`,\nthen a per-route `requirePermission`.\n\nOn top of that the controller applies a **row-level** scope: a `TENANT_USER`\nwithout `LEADS_READ_ALL` only ever sees and edits leads where\n`assignedUserId === self`. That filter is merged into the same atomic query as\nthe `tenantId` check, so it applies to writes too — `LEADS_DELETE` without\n`LEADS_READ_ALL` means \"may delete leads assigned to me\", not \"any lead\".",
+      "item": [
+        {
+          "name": "List leads (search + filter + paginate)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Positive integer. Default 1."
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Positive integer, max 100. Default 20."
+                },
+                {
+                  "key": "search",
+                  "value": "alpha",
+                  "description": "Case-insensitive substring across name, email, phone, company.",
+                  "disabled": true
+                },
+                {
+                  "key": "status",
+                  "value": "NEW",
+                  "description": "One of: NEW, CONTACTED, QUALIFIED, CONVERTED, LOST",
+                  "disabled": true
+                },
+                {
+                  "key": "source",
+                  "value": "WEBSITE",
+                  "description": "Exact source match.",
+                  "disabled": true
+                },
+                {
+                  "key": "assignedUserId",
+                  "value": "{{userId}}",
+                  "description": "24-hex user id. Filter by assignee.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Requires `LEADS_READ`. The optional filters are disabled by default — tick them\nin the Params tab to use them; they combine (AND).\n\n**Returns** `{ leads, pagination: { page, limit, total, pages } }`.\n\nThere is no tenant selector, here or anywhere: the query is always scoped to\n`req.user.tenantId` inside the controller.\n\nStores the first result as `leadId` for the requests below."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var leads = pm.response.json().data.leads;",
+                  "if (leads.length) { pm.collectionVariables.set(\"leadId\", leads[0]._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create lead",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads"
+              ]
+            },
+            "description": "Requires `LEADS_CREATE`.\n\n| Field | Rule |\n|---|---|\n| `name` | **required**, 1–200 |\n| `email` | optional, valid email or null |\n| `phone` | optional, max 30 |\n| `company` | optional, max 200 |\n| `source` | optional, max 100 |\n| `status` | optional, one of NEW, CONTACTED, QUALIFIED, CONVERTED, LOST (default `NEW`) |\n| `notes` | optional, max 5000 |\n\nThe schema has **no `tenantId`** — it is injected server-side — and **no\n`assignedUserId`**: assignment only happens through the dedicated endpoint,\nwhich independently re-verifies the assignee's tenant membership at write\ntime. Allowing it here would open a second, unvalidated path into that field.\n\nAuto-stores `leadId`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Alpha Prospect\",\n  \"email\": \"alpha@prospect.test\",\n  \"phone\": \"+91 90000 00001\",\n  \"company\": \"Prospect Industries\",\n  \"source\": \"WEBSITE\",\n  \"status\": \"NEW\",\n  \"notes\": \"Came in through the pricing page.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.collectionVariables.set(\"leadId\", pm.response.json().data.lead._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get lead by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{leadId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{leadId}}"
+              ]
+            },
+            "description": "Requires `LEADS_READ`. Looked up as `{ _id, tenantId }` in a single atomic\nquery — never find-by-id-then-compare.\n\nA valid id belonging to another tenant returns `404 LEAD_NOT_FOUND`, not `403`:\nthe caller learns nothing about whether that id exists."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update lead",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{leadId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{leadId}}"
+              ]
+            },
+            "description": "Requires `LEADS_UPDATE`. At least one field must be supplied.\n\nEditable here: `name`, `email`, `phone`, `company`, `source`, `notes`.\n\nDeliberately **excludes** `status` and `assignedUserId` — each has its own\nendpoint with its own validation and authorization, so there is no second,\nless-guarded path into either field.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"company\": \"Prospect Industries Pvt Ltd\",\n  \"notes\": \"Follow up next Tuesday.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Change lead status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{leadId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{leadId}}",
+                "status"
+              ]
+            },
+            "description": "Requires `LEADS_UPDATE` — a status change *is* an edit, so it deliberately has\nno separate permission.\n\n`status` must be one of: NEW, CONTACTED, QUALIFIED, CONVERTED, LOST.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"CONTACTED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Assign lead",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{leadId}}/assignment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{leadId}}",
+                "assignment"
+              ]
+            },
+            "description": "Requires `LEADS_ASSIGN`. Send `\"assignedUserId\": null` to unassign.\n\nThe controller re-verifies at write time that the target user exists **in the\ncaller's own tenant**. Assigning a lead to another tenant's user id fails with\n`400 INVALID_ASSIGNEE` — this is the cross-tenant write vector the isolation\ntests target hardest.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assignedUserId\": \"{{userId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete lead",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{leadId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{leadId}}"
+              ]
+            },
+            "description": "Requires `LEADS_DELETE`. Tenant-scoped atomic delete — the `tenantId`\nconstraint is part of the lookup itself, so a cross-tenant id deletes nothing\nand returns `404 LEAD_NOT_FOUND`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Users (Full CRM plan only)",
+      "description": "Tenant-scoped team management. Requires `USER_MANAGEMENT` in the plan, so a\n₹499 Lead-Management tenant gets `403 FEATURE_NOT_AVAILABLE` on every request\nin this folder — regardless of what permissions its users hold.\n\nThat ordering is the point: `requireFeature` runs **before** `requirePermission`,\nso a granted permission can never buy access to a module the tenant's plan\ndoes not include.",
+      "item": [
+        {
+          "name": "List users",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Default 20, max 100"
+                }
+              ]
+            },
+            "description": "Requires `USERS_READ`. Scoped to the caller's tenant. Password hashes are never serialized."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var users = pm.response.json().data.users;",
+                  "var staff = users.find(function (u) { return u.role === \"TENANT_USER\"; });",
+                  "if (staff) { pm.collectionVariables.set(\"userId\", staff._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Requires `USERS_CREATE`.\n\n| Field | Rule |\n|---|---|\n| `name` | required, 1–200 |\n| `email` | required, valid, globally unique |\n| `password` | required, min 8 |\n| `permissions` | optional array from the matrix below |\n\nPermissions: `LEADS_READ, LEADS_CREATE, LEADS_UPDATE, LEADS_DELETE, LEADS_ASSIGN, LEADS_READ_ALL, USERS_READ, USERS_CREATE, USERS_UPDATE, USERS_DELETE`\n\nOmitting `permissions` applies the least-privilege default\n`[\"LEADS_READ\", \"LEADS_UPDATE\"]`. An explicit `[]` is respected verbatim.\n\nThere is **no `role` field in the schema at all** — the controller hardcodes\n`TENANT_USER`. A tenant can therefore never mint an owner or a Super Admin,\neven by injecting `role` into the body.\n\n**Errors** `403 FEATURE_NOT_AVAILABLE` (wrong plan) ·\n`403 PERMISSION_GRANT_DENIED` (only an owner may set `permissions`) ·\n`409 EMAIL_TAKEN`\n\nAuto-stores `userId`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Staff\",\n  \"email\": \"staff@acme.test\",\n  \"password\": \"Password123!\",\n  \"permissions\": [\n    \"LEADS_READ\",\n    \"LEADS_UPDATE\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.collectionVariables.set(\"userId\", pm.response.json().data.user._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get user by id",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "Requires `USERS_READ`. Atomic `{ _id, tenantId }` lookup — another tenant's user id returns `404 USER_NOT_FOUND`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update user (incl. permissions)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "Requires `USERS_UPDATE`. At least one of `name`, `email`, `permissions`.\n\nTwo guards make this safe now that a `TENANT_USER` can reach it:\n\n1. **Only a `TENANT_OWNER` may touch `permissions`.** A `TENANT_USER` with\n   `USERS_UPDATE` can reach this route with their *own* id, so without this\n   they could grant themselves the entire matrix → `403 PERMISSION_GRANT_DENIED`.\n2. **Nobody may modify the tenant owner account** — owner included →\n   `403 CANNOT_MODIFY_OWNER`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Acme Senior Staff\",\n  \"permissions\": [\n    \"LEADS_READ\",\n    \"LEADS_CREATE\",\n    \"LEADS_UPDATE\",\n    \"LEADS_ASSIGN\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activate / deactivate user",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}",
+                "status"
+              ]
+            },
+            "description": "Requires `USERS_UPDATE` — activate/deactivate is an edit.\n\nTakes effect immediately, not on token expiry: the user record is re-loaded on\nevery authenticated request, so a deactivated user's next call fails with\n`403 INACTIVE_USER` even holding a still-valid JWT.\n\nThe tenant owner cannot be deactivated → `403 CANNOT_MODIFY_OWNER`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete user",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "Requires `USERS_DELETE`. Atomic tenant-scoped delete. The owner account is protected → `403 CANNOT_MODIFY_OWNER`."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Super Admin (platform)",
+      "description": "Platform-level administration. Every request here uses `{{superAdminToken}}`,\nso run **Auth → Login (Super Admin)** first.\n\nThis router is gated on `requireRole(SUPER_ADMIN)` and deliberately mounts\nneither `resolveTenantContext` nor `requireFeature`. That is not an oversight:\na Super Admin has `tenantId: null`, so tenant context would reject them on\ntheir own admin routes. It is also the only place in the codebase that reads\nacross every tenant — safe because access is gated purely on role and never\nderived from any tenant scope.",
+      "item": [
+        {
+          "name": "Platform stats",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/stats",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "stats"
+              ]
+            },
+            "description": "Overview counters: `totalTenants`, `totalUsers`, `activeSubscriptions`.\n\n`totalUsers` excludes Super Admin accounts (`tenantId: null`), and\n`activeSubscriptions` counts **distinct tenants** with a genuinely\nACTIVE + unexpired subscription — not raw subscription rows, which would\ndouble-count a tenant mid-renewal.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List all plans (incl. inactive)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "plans"
+              ]
+            },
+            "description": "Unlike public `GET /api/plans`, this returns deactivated plans too — otherwise a plan could be switched off and never switched back on.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Create plan",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/plans",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "plans"
+              ]
+            },
+            "description": "| Field | Rule |\n|---|---|\n| `name` | required, 1–200 |\n| `price` | required, ≥ 0, **in rupees** |\n| `currency` | optional, default `INR` |\n| `validityDays` | required integer ≥ 1 |\n| `features` | array of `LEAD_MANAGEMENT` / `USER_MANAGEMENT`, default `[]` |\n| `isActive` | optional boolean, default `true` |\n\nThis price is the authoritative one — it is what every Razorpay order for this\nplan will charge, because the server always re-derives the amount from here.\n\nAuto-stores `planId`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Starter CRM\",\n  \"price\": 299,\n  \"currency\": \"INR\",\n  \"validityDays\": 365,\n  \"features\": [\n    \"LEAD_MANAGEMENT\"\n  ],\n  \"isActive\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "pm.collectionVariables.set(\"planId\", pm.response.json().data.plan._id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/plans/{{planId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "plans",
+                "{{planId}}"
+              ]
+            },
+            "description": "At least one field required. Editing `features` changes what every tenant on\nthis plan can reach at their very next request — `requireFeature` reads the\nlive plan document, nothing is cached into a token.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": 349,\n  \"features\": [\n    \"LEAD_MANAGEMENT\",\n    \"USER_MANAGEMENT\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Activate / deactivate plan",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/plans/{{planId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "plans",
+                "{{planId}}",
+                "status"
+              ]
+            },
+            "description": "Deactivating removes the plan from the public pricing list (no new signups) without touching tenants already subscribed to it.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "List tenants",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tenants"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Default 20, max 100"
+                }
+              ]
+            },
+            "description": "Paginated, each row carrying a subscription + plan summary.\n\nDocumented limitation: this bulk listing picks each tenant's most recently\n*created* subscription rather than the \"prefer ACTIVE\" resolution used\nelsewhere, so a tenant mid-renewal can briefly display as `PENDING` while\nstill genuinely being active. Display-only — access gating is unaffected, and\nthe detail view below resolves correctly.\n\nAuto-stores the first tenant id as `adminTenantId`.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var rows = pm.response.json().data.tenants;",
+                  "if (rows.length) { pm.collectionVariables.set(\"adminTenantId\", rows[0].tenant._id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tenant detail",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/tenants/{{adminTenantId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tenants",
+                "{{adminTenantId}}"
+              ]
+            },
+            "description": "One tenant with its accurately-resolved current subscription, plan, and up to 20 recent payments.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Suspend / reactivate tenant",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/tenants/{{adminTenantId}}/status",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tenants",
+                "{{adminTenantId}}",
+                "status"
+              ]
+            },
+            "description": "Sets `Tenant.isActive` — the switch `resolveTenantContext` enforces. Suspending\na tenant makes every one of its users fail with `403 TENANT_INACTIVE` on their\nnext request.\n\nThe descriptive `status` field is mirrored carefully: deactivating always moves\nto `SUSPENDED`; reactivating only restores `ACTIVE` if the tenant was\n`SUSPENDED` before. A tenant that never completed payment stays\n`PENDING_PAYMENT` — only a genuinely verified payment can grant `ACTIVE`, never\nthis route.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Payment ledger (all tenants)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/payments",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "payments"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "1",
+                  "description": "Default 1"
+                },
+                {
+                  "key": "limit",
+                  "value": "20",
+                  "description": "Default 20, max 100"
+                },
+                {
+                  "key": "tenantId",
+                  "value": "{{adminTenantId}}",
+                  "description": "Optional 24-hex filter. Omit for every tenant.",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Platform-wide payment history across **every** tenant, newest first, each row\ncarrying its tenant's name. The optional `tenantId` param narrows it.\n\nThat query-string `tenantId` is a **display filter, not tenant context** — the\none place in the API where a client-supplied tenant id is read, and it is safe\nprecisely because this route is `SUPER_ADMIN`-only: that caller has no tenant\nof their own to derive scope from, and the filter can only shrink a result set\nthey are already authorised to read in full. It can never widen access or\nreach into another tenant.\n\n**Errors** `403 FORBIDDEN` (any tenant role) · `422 VALIDATION_ERROR`\n(malformed `tenantId`, rejected before any DB call)",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "7. Security checks (expected failures)",
+      "description": "These requests are **supposed to fail**. Each one demonstrates a guarantee from\nthe security checklist, and each has a test asserting the exact status and error\ncode — so a green run here means the protections are actually in place, not just\ndocumented.\n\nRun the folder with the Collection Runner after completing onboarding.",
+      "item": [
+        {
+          "name": "No token → 401",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads"
+              ]
+            },
+            "description": "Authentication middleware rejects missing credentials before any handler or database code runs.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 401\", function () { pm.response.to.have.status(401); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is UNAUTHENTICATED\", function () { pm.expect(b.code).to.eql(\"UNAUTHENTICATED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Cross-tenant lead read → 404",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/{{foreignLeadId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "{{foreignLeadId}}"
+              ]
+            },
+            "description": "**The single most important request in this collection.**\n\nSet `foreignLeadId` to a real lead id belonging to a *different* tenant, then\ncall this with Tenant A's token. Knowing the exact ObjectId must not help:\nthe lookup is `{ _id, tenantId }` in one atomic query, so the row is simply\nnot found.\n\n`404`, not `403`, is deliberate — a `403` would confirm the id exists and leak\nthe presence of another tenant's data.\n\nRepeat the same id against `PATCH /api/leads/:id`, `DELETE /api/leads/:id`,\n`PATCH /:id/status` and `PATCH /:id/assignment` — every one fails the same way,\nand nothing is modified."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", function () { pm.response.to.have.status(404); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is LEAD_NOT_FOUND\", function () { pm.expect(b.code).to.eql(\"LEAD_NOT_FOUND\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Lead-only plan calls Users API → 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/users",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users"
+              ]
+            },
+            "description": "Log in as a ₹499 Lead-Management tenant owner and run this.\n\nThe frontend hides the Users module for this plan, but that is only UX. The\nbackend refuses independently: `requireFeature(USER_MANAGEMENT)` rejects with\n`403 FEATURE_NOT_AVAILABLE` before any controller code runs, so calling the\nendpoint directly from Postman or curl gains nothing."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", function () { pm.response.to.have.status(403); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is FEATURE_NOT_AVAILABLE\", function () { pm.expect(b.code).to.eql(\"FEATURE_NOT_AVAILABLE\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tenant role calls Super Admin API → 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/admin/tenants",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "admin",
+                "tenants"
+              ]
+            },
+            "description": "Uses the tenant `{{token}}` deliberately. `requireRole(SUPER_ADMIN)` rejects before the handler, so no tenant listing is ever produced."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", function () { pm.response.to.have.status(403); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is FORBIDDEN\", function () { pm.expect(b.code).to.eql(\"FORBIDDEN\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Super Admin calls a tenant API → 403",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads"
+              ]
+            },
+            "description": "The reverse direction, and the reason the admin router mounts no tenant\nmiddleware. A Super Admin has `tenantId: null`, so `resolveTenantContext`\nrefuses to invent a scope for them rather than silently returning someone's\ndata.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{superAdminToken}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", function () { pm.response.to.have.status(403); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is NO_TENANT_CONTEXT\", function () { pm.expect(b.code).to.eql(\"NO_TENANT_CONTEXT\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Forged price in create-order → server uses the DB price",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/create-order",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "create-order"
+              ]
+            },
+            "description": "A malicious client tries to pay ₹0.01 for the ₹499 plan.\n\nThis request **succeeds** — and that is the demonstration. Zod strips the\nunknown `amount`/`price`/`currency` keys, so they never reach the controller,\nand the server derives the charge from `Plan.price`. Check the response: the\norder comes back at `49900` paise (₹499), not `1`.\n\nThe client only ever chooses *which* plan, never what it costs.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"planId\": \"{{planIdLead}}\",\n  \"amount\": 1,\n  \"price\": 1,\n  \"currency\": \"USD\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 201\", function () { pm.response.to.have.status(201); });",
+                  "pm.test(\"success envelope\", function () { pm.expect(pm.response.json().success).to.eql(true); });",
+                  "var d = pm.response.json().data;",
+                  "pm.test(\"amount came from the database, not the request body\", function () {",
+                  "  pm.expect(d.order.amount).to.not.eql(1);",
+                  "  pm.expect(d.order.amount).to.eql(49900);",
+                  "});",
+                  "pm.test(\"currency was not overridden\", function () { pm.expect(d.order.currency).to.eql(\"INR\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid Razorpay signature → subscription stays inactive",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/billing/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "billing",
+                "verify"
+              ]
+            },
+            "description": "Simulates a client claiming \"payment succeeded\" with a signature that does not\nverify — the exact attack the whole billing flow exists to stop.\n\nThe server recomputes the HMAC with its own secret, sees the mismatch, marks\nthe payment `FAILED`, and leaves the subscription `PENDING` and the tenant\n`PENDING_PAYMENT`.\n\nConfirm with **Billing → My subscription** afterwards: still not active.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"razorpay_order_id\": \"{{orderId}}\",\n  \"razorpay_payment_id\": \"pay_forged00000000\",\n  \"razorpay_signature\": \"deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", function () { pm.response.to.have.status(400); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is INVALID_SIGNATURE\", function () { pm.expect(b.code).to.eql(\"INVALID_SIGNATURE\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tenant user grants themselves permissions → 403",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/{{userId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "users",
+                "{{userId}}"
+              ]
+            },
+            "description": "Run this with a **`TENANT_USER`** token that holds `USERS_UPDATE`, targeting\ntheir own id — the privilege-escalation path opened by letting a tenant user\nreach user management at all.\n\nOnly a `TENANT_OWNER` may write the `permissions` field →\n`403 PERMISSION_GRANT_DENIED`.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"permissions\": [\n    \"USERS_READ\",\n    \"USERS_CREATE\",\n    \"USERS_UPDATE\",\n    \"USERS_DELETE\",\n    \"LEADS_READ_ALL\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 403\", function () { pm.response.to.have.status(403); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is PERMISSION_GRANT_DENIED\", function () { pm.expect(b.code).to.eql(\"PERMISSION_GRANT_DENIED\"); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Malformed id → 422 before any DB call",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/leads/not-an-object-id",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "leads",
+                "not-an-object-id"
+              ]
+            },
+            "description": "Route params are validated as 24-hex ObjectIds up front, so a malformed id\nreturns a clean `422 VALIDATION_ERROR` instead of falling through to a\nMongoose `CastError` and a `500` that leaks internals."
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 422\", function () { pm.response.to.have.status(422); });",
+                  "var b = pm.response.json();",
+                  "pm.test(\"failure envelope\", function () { pm.expect(b.success).to.eql(false); });",
+                  "pm.test(\"code is VALIDATION_ERROR\", function () { pm.expect(b.code).to.eql(\"VALIDATION_ERROR\"); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5050",
+      "description": "Backend origin. The `/api` prefix is part of each request path; `/health` is not under it.",
+      "type": "string"
+    },
+    {
+      "key": "token",
+      "value": "",
+      "description": "Tenant JWT. Set automatically by Register company / Login.",
+      "type": "string"
+    },
+    {
+      "key": "superAdminToken",
+      "value": "",
+      "description": "Platform JWT. Set automatically by Login (Super Admin). Kept separate so both sessions can be held at once.",
+      "type": "string"
+    },
+    {
+      "key": "superAdminEmail",
+      "value": "admin@example.com",
+      "description": "Seeded Super Admin address.",
+      "type": "string"
+    },
+    {
+      "key": "superAdminPassword",
+      "value": "",
+      "description": "DEV-ONLY password printed by `npm run server:seed` on its first run. Deliberately not committed — paste it here.",
+      "type": "string"
+    },
+    {
+      "key": "planIdLead",
+      "value": "",
+      "description": "Lead Management (₹499) plan id. Set by List public plans.",
+      "type": "string"
+    },
+    {
+      "key": "planIdFullCrm",
+      "value": "",
+      "description": "Full CRM (₹1,099) plan id. Set by List public plans.",
+      "type": "string"
+    },
+    {
+      "key": "planId",
+      "value": "",
+      "description": "Plan created via the admin API.",
+      "type": "string"
+    },
+    {
+      "key": "tenantId",
+      "value": "",
+      "description": "Logged-in tenant id (display only — never sent as a request parameter).",
+      "type": "string"
+    },
+    {
+      "key": "adminTenantId",
+      "value": "",
+      "description": "Tenant id selected in the Super Admin folder.",
+      "type": "string"
+    },
+    {
+      "key": "leadId",
+      "value": "",
+      "description": "Set by Create lead / List leads.",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "description": "Set by Create user / List users.",
+      "type": "string"
+    },
+    {
+      "key": "orderId",
+      "value": "",
+      "description": "Razorpay order id from registration or create-order.",
+      "type": "string"
+    },
+    {
+      "key": "foreignLeadId",
+      "value": "",
+      "description": "A DIFFERENT tenant's real lead id — paste one here to run the cross-tenant isolation check.",
+      "type": "string"
+    }
+  ]
+}

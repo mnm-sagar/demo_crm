@@ -237,6 +237,14 @@ accepted as reasonable for this assignment's scope.
 
 ## 9. API overview
 
+**Runnable API documentation: [docs/postman/](docs/postman/)** — a Postman
+collection covering all 32 routes (42 requests, 8 folders) with request bodies,
+field rules, error codes, and auto-captured tokens/ids. It also carries a
+**Security checks** folder of requests that are *supposed* to fail — cross-tenant
+reads, feature-gate bypasses, forged prices, invalid signatures — each asserting
+the exact status and error code, so a green run is evidence the guarantees below
+actually hold. Import it into Postman, or drive it from the CLI with newman.
+
 Full map with middleware chains: docs/ARCHITECTURE.md §6. Summary:
 
 | Area | Routes | Guarded by |
@@ -246,7 +254,7 @@ Full map with middleware chains: docs/ARCHITECTURE.md §6. Summary:
 | Billing | `POST /api/billing/create-order`, `POST /api/billing/verify`, `GET /api/billing/subscription`, `GET /api/billing/payments` | JWT (+ owner role for create-order/payments) |
 | Tenant users | `GET/POST /api/users`, `GET/PATCH/DELETE /api/users/:id`, `PATCH /api/users/:id/status` | JWT + `TENANT_OWNER` + `USER_MANAGEMENT` feature |
 | Leads | `GET/POST /api/leads`, `GET/PATCH/DELETE /api/leads/:id`, `PATCH /api/leads/:id/assignment`, `PATCH /api/leads/:id/status` | JWT + tenant role + `LEAD_MANAGEMENT` feature |
-| Super Admin | `GET/POST/PATCH /api/admin/plans*`, `GET/PATCH /api/admin/tenants*` | JWT + `SUPER_ADMIN` (structurally separate router — never tenant-scoped) |
+| Super Admin | `GET/POST/PATCH /api/admin/plans*`, `GET/PATCH /api/admin/tenants*`, `GET /api/admin/payments`, `GET /api/admin/stats` | JWT + `SUPER_ADMIN` (structurally separate router — never tenant-scoped) |
 
 Response envelope: `{ success: true, data }` on success, `{ success:
 false, message, code }` on failure — see CLAUDE.md §17.
@@ -259,7 +267,8 @@ crm/
 │               models,routes,services,utils,validators}, tests/
 ├── client/     React/Vite SPA — src/{api,components,context,hooks,
 │               layouts,pages,routes,utils}
-├── docs/       ARCHITECTURE.md (design/decisions), QA_REPORT.md (acceptance evidence)
+├── docs/       ARCHITECTURE.md (design/decisions), QA_REPORT.md (acceptance
+│               evidence), postman/ (runnable API documentation)
 ├── CLAUDE.md   Project requirements/instructions this build follows
 └── .claude/    Claude Code agent definitions used to build this project
 ```
