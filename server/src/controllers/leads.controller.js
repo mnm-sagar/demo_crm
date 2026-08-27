@@ -1,21 +1,35 @@
 /**
  * Tenant-scoped lead-management controllers (CLAUDE.md §1 Leads,
- * docs/ARCHITECTURE.md §6/§9). Route/middleware wiring lives in
- * routes/leads.routes.js:
- *   authenticate + resolveTenantContext + requireRole(TENANT_OWNER, TENANT_USER)
- *   + requireFeature(LEAD_MANAGEMENT)
+ * docs/ARCHITECTURE.md §6/§9, Ambiguities Resolved #7 revised). Route/
+ * middleware wiring lives in routes/leads.routes.js, split into two chains:
+ *   leadAccess (list/get/edit/status, both roles):
+ *     authenticate + resolveTenantContext
+ *     + requireRole(TENANT_OWNER, TENANT_USER) + requireFeature(LEAD_MANAGEMENT)
+ *     + requirePermission(MANAGE_LEADS)
+ *   ownerOnlyLeadAccess (create/delete/assignment, TENANT_OWNER only):
+ *     authenticate + resolveTenantContext
+ *     + requireRole(TENANT_OWNER) + requireFeature(LEAD_MANAGEMENT)
+ *
+ * TENANT_OWNER retains full control of every lead in the tenant. TENANT_USER
+ * (reachable only on the leadAccess chain) is additionally restricted, in
+ * every handler below, to leads where `assignedUserId === req.user._id` —
+ * computed as `scopeFilter` and threaded into the tenantScope helper call so
+ * the restriction is part of the same atomic query as the tenant check, not
+ * a separate read-then-reject.
  *
  * Every tenant-owned read/write here goes through utils/tenantScope.js's
- * atomic { _id, tenantId } helpers — never `Lead.findById()` followed by a
- * manual tenant comparison and a separate write (the TOCTOU gap
- * docs/ARCHITECTURE.md §5 rule 3 / CLAUDE.md §4 forbid). `tenantId` is
- * always `req.user.tenantId` (the DB-reloaded, JWT-authenticated user) —
- * never read from req.body/req.query/req.params.
+ * atomic { _id, tenantId, ...scopeFilter } helpers — never `Lead.findById()`
+ * followed by a manual tenant/assignee comparison and a separate write (the
+ * TOCTOU gap docs/ARCHITECTURE.md §5 rule 3 / CLAUDE.md §4 forbid).
+ * `tenantId` and the TENANT_USER's own id are always read from `req.user`
+ * (the DB-reloaded, JWT-authenticated user) — never from
+ * req.body/req.query/req.params.
  */
 const ApiError = require('../utils/ApiError');
 const catchAsync = require('../utils/catchAsync');
 const { sendSuccess } = require('../utils/apiResponse');
 const { Lead, User } = require('../models');
+const { ROLES } = require('../utils/constants');
 const {
   listTenantScoped,
   countTenantScoped,
@@ -23,6 +37,15 @@ const {
   updateByIdTenantScoped,
   deleteByIdTenantScoped,
 } = require('../utils/tenantScope');
+
+/**
+ * A TENANT_USER only ever sees/touches leads assigned to themselves; a
+ * TENANT_OWNER has no such restriction. Always derived from `req.user`
+ * (DB-reloaded, JWT-authenticated) — never from client input.
+ */
+function assignedToSelfFilter(req) {
+  return req.user.role === ROLES.TENANT_USER ? { assignedUserId: req.user._id } : {};
+}
 
 /** Escapes regex metacharacters in user-supplied search text before it's
  * used to build a RegExp — the `search` query param is untrusted input and
@@ -32,7 +55,9 @@ function escapeRegex(value) {
 }
 
 /**
- * POST /api/leads
+ * POST /api/leads — TENANT_OWNER only (ownerOnlyLeadAccess; a TENANT_USER
+ * cannot reach this route at all, regardless of MANAGE_LEADS — see module
+ * header). No role branching needed here as a result.
  *
  * tenantId is always req.user.tenantId — the validated request body
  * (validators/lead.validator.js's createLeadSchema) has no tenantId or
@@ -60,12 +85,20 @@ const createLead = catchAsync(async (req, res) => {
  *                   filter is always applied separately and first via
  *                   listTenantScoped, so this can never be used to read
  *                   another tenant's leads even if it happened to name a
- *                   real cross-tenant user id.
+ *                   real cross-tenant user id. For a TENANT_USER, this
+ *                   client-supplied value is overwritten below by their own
+ *                   id — they can never widen their own list by naming
+ *                   someone else's id here.
  *
  * Only these known, explicitly-named params are read from req.query — the
  * raw query object is never spread into the Mongo filter, so a stray
  * req.query.tenantId (or any other unrecognized key) can never reach the
  * database query.
+ *
+ * TENANT_OWNER sees every tenant lead. TENANT_USER sees only leads with
+ * `assignedUserId === req.user._id` — applied LAST (after any client
+ * `assignedUserId` query param) so the server-trusted restriction always
+ * wins and can only narrow, never be widened by client input.
  */
 const listLeads = catchAsync(async (req, res) => {
   const tenantId = req.user.tenantId;
@@ -79,6 +112,7 @@ const listLeads = catchAsync(async (req, res) => {
     const pattern = new RegExp(escapeRegex(search), 'i');
     filter.$or = [{ name: pattern }, { email: pattern }, { phone: pattern }, { company: pattern }];
   }
+  Object.assign(filter, assignedToSelfFilter(req));
 
   const [leads, total] = await Promise.all([
     listTenantScoped(Lead, tenantId, filter)
@@ -99,13 +133,14 @@ const listLeads = catchAsync(async (req, res) => {
 /**
  * GET /api/leads/:id
  *
- * findByIdTenantScoped returns null both when the id doesn't exist at all
- * and when it belongs to another tenant — the two cases are deliberately
+ * findByIdTenantScoped returns null both when the id doesn't exist at all,
+ * when it belongs to another tenant, AND (for a TENANT_USER) when it exists
+ * in-tenant but isn't assigned to them — all three cases are deliberately
  * indistinguishable (a single 404), so a caller can never use this endpoint
- * to fingerprint another tenant's real ids.
+ * to fingerprint another tenant's real ids or another teammate's leads.
  */
 const getLead = catchAsync(async (req, res) => {
-  const lead = await findByIdTenantScoped(Lead, req.params.id, req.user.tenantId);
+  const lead = await findByIdTenantScoped(Lead, req.params.id, req.user.tenantId, assignedToSelfFilter(req));
   if (!lead) {
     throw new ApiError(404, 'Lead not found', 'LEAD_NOT_FOUND');
   }
@@ -115,11 +150,21 @@ const getLead = catchAsync(async (req, res) => {
 /**
  * PATCH /api/leads/:id — general edit (name/email/phone/company/source/notes
  * only; see updateLeadSchema for why status/assignedUserId are excluded).
- * Atomic tenant-scoped update — the tenant constraint is part of the same
- * Mongo operation as the write, not a separate check.
+ * Atomic tenant-scoped update — the tenant constraint (and, for a
+ * TENANT_USER, the assigned-to-self constraint) is part of the same Mongo
+ * operation as the write, not a separate check: a TENANT_USER's PATCH on a
+ * lead not assigned to them fails this single query exactly like a
+ * cross-tenant id does, never a read-then-reject.
  */
 const updateLead = catchAsync(async (req, res) => {
-  const lead = await updateByIdTenantScoped(Lead, req.params.id, req.user.tenantId, req.body);
+  const lead = await updateByIdTenantScoped(
+    Lead,
+    req.params.id,
+    req.user.tenantId,
+    req.body,
+    {},
+    assignedToSelfFilter(req)
+  );
   if (!lead) {
     throw new ApiError(404, 'Lead not found', 'LEAD_NOT_FOUND');
   }
@@ -127,7 +172,8 @@ const updateLead = catchAsync(async (req, res) => {
 });
 
 /**
- * DELETE /api/leads/:id — atomic tenant-scoped delete.
+ * DELETE /api/leads/:id — TENANT_OWNER only (ownerOnlyLeadAccess; see
+ * module header). Atomic tenant-scoped delete.
  */
 const deleteLead = catchAsync(async (req, res) => {
   const lead = await deleteByIdTenantScoped(Lead, req.params.id, req.user.tenantId);
@@ -138,7 +184,9 @@ const deleteLead = catchAsync(async (req, res) => {
 });
 
 /**
- * PATCH /api/leads/:id/assignment
+ * PATCH /api/leads/:id/assignment — TENANT_OWNER only (ownerOnlyLeadAccess;
+ * see module header) — a TENANT_USER can never assign/reassign leads,
+ * including their own.
  *
  * The single highest-risk handler in this module: `assignedUserId` names
  * another document (a User) that must independently be proven to belong to
@@ -174,12 +222,20 @@ const assignLead = catchAsync(async (req, res) => {
 });
 
 /**
- * PATCH /api/leads/:id/status — atomic tenant-scoped update. `status` is
- * already restricted to LEAD_STATUS's values by statusSchema before this
- * handler runs.
+ * PATCH /api/leads/:id/status — atomic tenant-scoped update (and, for a
+ * TENANT_USER, assigned-to-self scoped — see updateLead's doc for the same
+ * atomic-single-query rationale). `status` is already restricted to
+ * LEAD_STATUS's values by statusSchema before this handler runs.
  */
 const changeLeadStatus = catchAsync(async (req, res) => {
-  const lead = await updateByIdTenantScoped(Lead, req.params.id, req.user.tenantId, { status: req.body.status });
+  const lead = await updateByIdTenantScoped(
+    Lead,
+    req.params.id,
+    req.user.tenantId,
+    { status: req.body.status },
+    {},
+    assignedToSelfFilter(req)
+  );
   if (!lead) {
     throw new ApiError(404, 'Lead not found', 'LEAD_NOT_FOUND');
   }

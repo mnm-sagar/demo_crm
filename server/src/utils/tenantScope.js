@@ -21,6 +21,16 @@
  * object happens to carry a `tenantId` key (e.g. a spread of raw query
  * params that a controller forgot to strip), the authoritative value from
  * the trusted `tenantId` argument always wins and can never be overridden.
+ *
+ * The single-document helpers (`findByIdTenantScoped`,
+ * `updateByIdTenantScoped`, `deleteByIdTenantScoped`) additionally accept an
+ * optional `extraFilter` object, merged the same way — spread FIRST, with
+ * `_id`/`tenantId` applied after — so `extraFilter` can layer on an
+ * additional server-trusted restriction (e.g. leads.controller.js's
+ * TENANT_USER `{ assignedUserId: req.user._id }` scoping) but can never
+ * override the id/tenant the caller actually asked for. It defaults to `{}`
+ * and is backward-compatible: every pre-existing 3/4-arg call site
+ * (users.controller.js, leads.controller.js) keeps working unchanged.
  */
 
 /**
@@ -58,9 +68,13 @@ function findOneTenantScoped(Model, tenantId, filter = {}) {
  * followed by a manual `doc.tenantId === req.user.tenantId` check — that a
  * Tenant-B document simply doesn't match the filter, so a Tenant-A caller
  * gets `null` (→ 404), not the document to inspect and then reject.
+ *
+ * @param {object} [extraFilter] optional additional server-trusted filter
+ *   (e.g. `{ assignedUserId: req.user._id }`), spread BEFORE `_id`/`tenantId`
+ *   so those two can never be overridden by it. Defaults to `{}`.
  */
-function findByIdTenantScoped(Model, id, tenantId) {
-  return Model.findOne({ _id: id, tenantId });
+function findByIdTenantScoped(Model, id, tenantId, extraFilter = {}) {
+  return Model.findOne({ ...extraFilter, _id: id, tenantId });
 }
 
 /**
@@ -69,10 +83,16 @@ function findByIdTenantScoped(Model, id, tenantId) {
  * separate find-then-save would open (ARCHITECTURE.md §5 rule 3).
  * Returns the updated document (or null if no matching Tenant-A-owned doc
  * exists — including when the id belongs to another tenant).
+ *
+ * @param {object} [extraFilter] optional additional server-trusted filter,
+ *   merged into the same atomic query as `_id`/`tenantId` (see
+ *   `findByIdTenantScoped`'s doc for the merge order/rationale) — e.g. a
+ *   TENANT_USER's PATCH on a lead not assigned to them fails this single
+ *   query the same way a cross-tenant id does, never a separate read+reject.
  */
-function updateByIdTenantScoped(Model, id, tenantId, update, options = {}) {
+function updateByIdTenantScoped(Model, id, tenantId, update, options = {}, extraFilter = {}) {
   return Model.findOneAndUpdate(
-    { _id: id, tenantId },
+    { ...extraFilter, _id: id, tenantId },
     update,
     { new: true, runValidators: true, ...options }
   );
@@ -81,9 +101,12 @@ function updateByIdTenantScoped(Model, id, tenantId, update, options = {}) {
 /**
  * Atomic tenant-scoped delete by id. Returns the deleted document (or null
  * if no matching Tenant-A-owned doc exists, including a real Tenant-B id).
+ *
+ * @param {object} [extraFilter] optional additional server-trusted filter,
+ *   same merge order/rationale as `findByIdTenantScoped`.
  */
-function deleteByIdTenantScoped(Model, id, tenantId) {
-  return Model.findOneAndDelete({ _id: id, tenantId });
+function deleteByIdTenantScoped(Model, id, tenantId, extraFilter = {}) {
+  return Model.findOneAndDelete({ ...extraFilter, _id: id, tenantId });
 }
 
 module.exports = {

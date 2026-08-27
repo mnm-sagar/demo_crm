@@ -31,7 +31,7 @@ const mongoose = require('mongoose');
 const app = require('../src/app');
 const config = require('../src/config/env');
 const { User, Tenant, Subscription, Lead } = require('../src/models');
-const { ROLES, FEATURES, SUBSCRIPTION_STATUS, LEAD_STATUS } = require('../src/utils/constants');
+const { ROLES, FEATURES, SUBSCRIPTION_STATUS, LEAD_STATUS, PERMISSIONS } = require('../src/utils/constants');
 const { signAccessToken } = require('../src/utils/jwt');
 const { startMemoryDb, stopMemoryDb, clearCollections } = require('./helpers/memoryDb');
 const Plan = require('../src/models/Plan');
@@ -150,8 +150,12 @@ async function registerActiveTenant({ planId, companyName, ownerEmail }) {
 /** Creates a TENANT_USER directly in the DB (bypasses /api/users, which
  * requires USER_MANAGEMENT — irrelevant to proving leads access) and
  * returns a signed JWT for them, to prove TENANT_USER (not just
- * TENANT_OWNER) can use the leads API. */
-async function createTenantUser(tenantId, email) {
+ * TENANT_OWNER) can use the leads API. Defaults to granting MANAGE_LEADS
+ * (mirrors /api/users' createUser default — see docs/ARCHITECTURE.md §8
+ * Ambiguities Resolved #5) so pre-existing/new tests exercising a
+ * TENANT_USER's leads access reach the assigned-to-self scoping layer
+ * itself, rather than being turned away earlier by requirePermission. */
+async function createTenantUser(tenantId, email, permissions = [PERMISSIONS.MANAGE_LEADS]) {
   const passwordHash = await User.hashPassword('Sup3rSecret!');
   const user = await User.create({
     name: 'Team Member',
@@ -160,6 +164,7 @@ async function createTenantUser(tenantId, email) {
     role: ROLES.TENANT_USER,
     tenantId,
     isActive: true,
+    permissions,
   });
   return { user, token: signAccessToken(user) };
 }
@@ -207,27 +212,40 @@ describe('Lead CRUD, search, filter, pagination, status (Lead Management plan)',
     expect(getAfterDelete.body.code).toBe('LEAD_NOT_FOUND');
   });
 
-  it('a TENANT_USER (not just TENANT_OWNER) can create/list leads — no assigned-to-me restriction', async () => {
+  it('a TENANT_USER only sees leads assigned to them, and cannot create leads (TENANT_OWNER manages the whole tenant)', async () => {
     if (!dbReady) return;
     const { leadPlan } = await seedPlans();
     const tenant = await registerActiveTenant({ planId: leadPlan._id, companyName: 'Team Co', ownerEmail: 'owner@team-co.test' });
-    const { token: userToken } = await createTenantUser(tenant.tenantId, 'member@team-co.test');
+    const { user: teamUser, token: userToken } = await createTenantUser(tenant.tenantId, 'member@team-co.test');
 
     const createByOwner = await request(app)
       .post('/api/leads')
       .set('Authorization', `Bearer ${tenant.token}`)
       .send({ name: 'Owner Lead' });
     expect(createByOwner.status).toBe(201);
+    const ownerLeadId = createByOwner.body.data.lead._id;
 
-    const listByUser = await request(app).get('/api/leads').set('Authorization', `Bearer ${userToken}`);
-    expect(listByUser.status).toBe(200);
-    expect(listByUser.body.data.leads.map((l) => l.name)).toContain('Owner Lead');
+    // Unassigned — must not appear in the TENANT_USER's list.
+    const listBeforeAssignment = await request(app).get('/api/leads').set('Authorization', `Bearer ${userToken}`);
+    expect(listBeforeAssignment.status).toBe(200);
+    expect(listBeforeAssignment.body.data.leads).toHaveLength(0);
 
+    await request(app)
+      .patch(`/api/leads/${ownerLeadId}/assignment`)
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ assignedUserId: teamUser._id.toString() });
+
+    const listAfterAssignment = await request(app).get('/api/leads').set('Authorization', `Bearer ${userToken}`);
+    expect(listAfterAssignment.status).toBe(200);
+    expect(listAfterAssignment.body.data.leads.map((l) => l.name)).toEqual(['Owner Lead']);
+
+    // TENANT_USER cannot create leads, even though they have MANAGE_LEADS.
     const createByUser = await request(app)
       .post('/api/leads')
       .set('Authorization', `Bearer ${userToken}`)
       .send({ name: 'User Lead' });
-    expect(createByUser.status).toBe(201);
+    expect(createByUser.status).toBe(403);
+    expect(createByUser.body.code).toBe('FORBIDDEN');
   });
 
   it('search matches a case-insensitive substring across name/email/phone/company', async () => {
@@ -368,6 +386,158 @@ describe('Assignment — same-tenant succeeds, cross-tenant is rejected', () => 
 
     const leadAfter = await Lead.findById(leadId);
     expect(leadAfter.assignedUserId).toBeNull();
+  });
+});
+
+describe('TENANT_USER assigned-to-self scoping (docs/ARCHITECTURE.md §8 Ambiguities Resolved #7, revised)', () => {
+  async function setUpTenantWithTwoUsersAndThreeLeads() {
+    const { fullCrmPlan } = await seedPlans();
+    const tenant = await registerActiveTenant({ planId: fullCrmPlan._id, companyName: 'Scoped Co', ownerEmail: 'owner@scoped-co.test' });
+    const { user: userA, token: tokenA } = await createTenantUser(tenant.tenantId, 'usera@scoped-co.test');
+    const { user: userB, token: tokenB } = await createTenantUser(tenant.tenantId, 'userb@scoped-co.test');
+
+    const leadA = await request(app)
+      .post('/api/leads')
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ name: 'Lead For A' });
+    const leadB = await request(app)
+      .post('/api/leads')
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ name: 'Lead For B' });
+    const leadUnassigned = await request(app)
+      .post('/api/leads')
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ name: 'Unassigned Lead' });
+
+    await request(app)
+      .patch(`/api/leads/${leadA.body.data.lead._id}/assignment`)
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ assignedUserId: userA._id.toString() });
+    await request(app)
+      .patch(`/api/leads/${leadB.body.data.lead._id}/assignment`)
+      .set('Authorization', `Bearer ${tenant.token}`)
+      .send({ assignedUserId: userB._id.toString() });
+
+    return {
+      tenant,
+      userA,
+      tokenA,
+      userB,
+      tokenB,
+      leadAId: leadA.body.data.lead._id,
+      leadBId: leadB.body.data.lead._id,
+      leadUnassignedId: leadUnassigned.body.data.lead._id,
+    };
+  }
+
+  it("User A's list contains exactly their own assigned lead, not User B's or the unassigned one", async () => {
+    if (!dbReady) return;
+    const { tokenA, leadAId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const res = await request(app).get('/api/leads').set('Authorization', `Bearer ${tokenA}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data.leads).toHaveLength(1);
+    expect(res.body.data.leads[0]._id).toBe(leadAId);
+  });
+
+  it("User A's GET on User B's lead id is 404 LEAD_NOT_FOUND", async () => {
+    if (!dbReady) return;
+    const { tokenA, leadBId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const res = await request(app).get(`/api/leads/${leadBId}`).set('Authorization', `Bearer ${tokenA}`);
+    expect(res.status).toBe(404);
+    expect(res.body.code).toBe('LEAD_NOT_FOUND');
+  });
+
+  it("User A's GET on the unassigned lead is also 404", async () => {
+    if (!dbReady) return;
+    const { tokenA, leadUnassignedId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const res = await request(app).get(`/api/leads/${leadUnassignedId}`).set('Authorization', `Bearer ${tokenA}`);
+    expect(res.status).toBe(404);
+  });
+
+  it("User A's PATCH (edit) and PATCH .../status on User B's lead are both 404 and leave it unmodified", async () => {
+    if (!dbReady) return;
+    const { tokenA, leadBId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const edit = await request(app)
+      .patch(`/api/leads/${leadBId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ name: 'Hijacked' });
+    expect(edit.status).toBe(404);
+
+    const status = await request(app)
+      .patch(`/api/leads/${leadBId}/status`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ status: LEAD_STATUS.CONVERTED });
+    expect(status.status).toBe(404);
+
+    const leadAfter = await Lead.findById(leadBId);
+    expect(leadAfter.name).toBe('Lead For B');
+    expect(leadAfter.status).toBe(LEAD_STATUS.NEW);
+  });
+
+  it("User A CAN edit and change the status of their own assigned lead", async () => {
+    if (!dbReady) return;
+    const { tokenA, leadAId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const edit = await request(app)
+      .patch(`/api/leads/${leadAId}`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ notes: 'called them' });
+    expect(edit.status).toBe(200);
+    expect(edit.body.data.lead.notes).toBe('called them');
+
+    const status = await request(app)
+      .patch(`/api/leads/${leadAId}/status`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ status: LEAD_STATUS.CONTACTED });
+    expect(status.status).toBe(200);
+    expect(status.body.data.lead.status).toBe(LEAD_STATUS.CONTACTED);
+  });
+
+  it('User A is blocked with 403 FORBIDDEN from POST/DELETE/assignment, regardless of MANAGE_LEADS', async () => {
+    if (!dbReady) return;
+    const { tokenA, leadAId, userB } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const create = await request(app)
+      .post('/api/leads')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ name: 'Should Not Be Created' });
+    expect(create.status).toBe(403);
+    expect(create.body.code).toBe('FORBIDDEN');
+
+    const del = await request(app).delete(`/api/leads/${leadAId}`).set('Authorization', `Bearer ${tokenA}`);
+    expect(del.status).toBe(403);
+    expect(del.body.code).toBe('FORBIDDEN');
+
+    const assign = await request(app)
+      .patch(`/api/leads/${leadAId}/assignment`)
+      .set('Authorization', `Bearer ${tokenA}`)
+      .send({ assignedUserId: userB._id.toString() });
+    expect(assign.status).toBe(403);
+    expect(assign.body.code).toBe('FORBIDDEN');
+
+    // Confirm nothing was actually deleted/reassigned despite the attempts.
+    const stillThere = await Lead.findById(leadAId);
+    expect(stillThere).not.toBeNull();
+    expect(stillThere.assignedUserId.toString()).not.toBe(userB._id.toString());
+  });
+
+  it('TENANT_OWNER is completely unaffected — still sees/manages all three leads', async () => {
+    if (!dbReady) return;
+    const { tenant, leadAId, leadBId, leadUnassignedId } = await setUpTenantWithTwoUsersAndThreeLeads();
+
+    const list = await request(app).get('/api/leads').set('Authorization', `Bearer ${tenant.token}`);
+    expect(list.status).toBe(200);
+    expect(list.body.data.leads.map((l) => l._id).sort()).toEqual([leadAId, leadBId, leadUnassignedId].sort());
+
+    const get = await request(app).get(`/api/leads/${leadAId}`).set('Authorization', `Bearer ${tenant.token}`);
+    expect(get.status).toBe(200);
+
+    const del = await request(app).delete(`/api/leads/${leadUnassignedId}`).set('Authorization', `Bearer ${tenant.token}`);
+    expect(del.status).toBe(200);
   });
 });
 

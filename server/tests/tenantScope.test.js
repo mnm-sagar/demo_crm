@@ -75,6 +75,25 @@ describe('findOneTenantScoped / findByIdTenantScoped', () => {
     // a second read/compare step.
     expect(Model.findOne).toHaveBeenCalledTimes(1);
   });
+
+  it('findByIdTenantScoped merges an optional extraFilter into the same atomic query (e.g. leads.controller.js\'s TENANT_USER assignedUserId scoping)', () => {
+    const Model = fakeModel();
+    findByIdTenantScoped(Model, 'leadId1', 'tenantA', { assignedUserId: 'userA' });
+    expect(Model.findOne).toHaveBeenCalledWith({ assignedUserId: 'userA', _id: 'leadId1', tenantId: 'tenantA' });
+    expect(Model.findOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('findByIdTenantScoped: extraFilter cannot override _id/tenantId even if it names those keys itself', () => {
+    const Model = fakeModel();
+    findByIdTenantScoped(Model, 'leadId1', 'tenantA', { _id: 'attacker-id', tenantId: 'tenantB-attempt' });
+    expect(Model.findOne).toHaveBeenCalledWith({ _id: 'leadId1', tenantId: 'tenantA' });
+  });
+
+  it('findByIdTenantScoped: omitting extraFilter behaves exactly as the pre-existing 3-arg call (backward compatible)', () => {
+    const Model = fakeModel();
+    findByIdTenantScoped(Model, 'leadId1', 'tenantA');
+    expect(Model.findOne).toHaveBeenCalledWith({ _id: 'leadId1', tenantId: 'tenantA' });
+  });
 });
 
 describe('updateByIdTenantScoped / deleteByIdTenantScoped (atomicity)', () => {
@@ -113,5 +132,49 @@ describe('updateByIdTenantScoped / deleteByIdTenantScoped (atomicity)', () => {
     expect(options.new).toBe(false);
     const [filter] = Model.findOneAndUpdate.mock.calls[0];
     expect(filter.tenantId).toBe('tenantA');
+  });
+
+  it('updateByIdTenantScoped merges an optional 6th-arg extraFilter into the same atomic query, and it cannot override _id/tenantId', () => {
+    const Model = fakeModel();
+    updateByIdTenantScoped(Model, 'leadId1', 'tenantA', { status: 'LOST' }, {}, { assignedUserId: 'userA' });
+    expect(Model.findOneAndUpdate).toHaveBeenCalledWith(
+      { assignedUserId: 'userA', _id: 'leadId1', tenantId: 'tenantA' },
+      { status: 'LOST' },
+      { new: true, runValidators: true }
+    );
+    expect(Model.findOneAndUpdate).toHaveBeenCalledTimes(1);
+
+    const Model2 = fakeModel();
+    updateByIdTenantScoped(Model2, 'leadId1', 'tenantA', { status: 'LOST' }, {}, { _id: 'attacker-id', tenantId: 'tenantB-attempt' });
+    const [filter] = Model2.findOneAndUpdate.mock.calls[0];
+    expect(filter).toEqual({ _id: 'leadId1', tenantId: 'tenantA' });
+  });
+
+  it('updateByIdTenantScoped: a TENANT_USER-style extraFilter that excludes a document produces the SAME single atomic query as a cross-tenant id — no separate read step', () => {
+    const Model = fakeModel();
+    Model.findOneAndUpdate.mockReturnValue(null);
+    const result = updateByIdTenantScoped(Model, 'leadNotMine', 'tenantA', { status: 'LOST' }, {}, { assignedUserId: 'someoneElse' });
+    expect(result).toBeNull();
+    expect(Model.findOneAndUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it('deleteByIdTenantScoped merges an optional extraFilter the same way, without overriding _id/tenantId', () => {
+    const Model = fakeModel();
+    deleteByIdTenantScoped(Model, 'leadId1', 'tenantA', { assignedUserId: 'userA' });
+    expect(Model.findOneAndDelete).toHaveBeenCalledWith({ assignedUserId: 'userA', _id: 'leadId1', tenantId: 'tenantA' });
+  });
+
+  it('updateByIdTenantScoped/deleteByIdTenantScoped: omitting extraFilter behaves exactly as the pre-existing 4/3-arg call (backward compatible)', () => {
+    const ModelU = fakeModel();
+    updateByIdTenantScoped(ModelU, 'leadId1', 'tenantA', { status: 'LOST' });
+    expect(ModelU.findOneAndUpdate).toHaveBeenCalledWith(
+      { _id: 'leadId1', tenantId: 'tenantA' },
+      { status: 'LOST' },
+      { new: true, runValidators: true }
+    );
+
+    const ModelD = fakeModel();
+    deleteByIdTenantScoped(ModelD, 'leadId1', 'tenantA');
+    expect(ModelD.findOneAndDelete).toHaveBeenCalledWith({ _id: 'leadId1', tenantId: 'tenantA' });
   });
 });
