@@ -78,17 +78,34 @@ export default function PaymentPage() {
   // Arriving from /pricing, create the order straight away so the page opens
   // on a "Pay ₹x" button rather than making the user click "create order"
   // first — the point of routing here directly.
-  const autoOrderRequested = useRef(false);
+  //
+  // Keyed to the plan id rather than a plain "already ran" boolean: React
+  // can reuse this component instance when /pricing sends it here a second
+  // time with a different plan, and a boolean would then refuse to create
+  // that plan's order — stranding the page on its failure message with no
+  // way out but "Try again". It still collapses React 18 StrictMode's
+  // double-invoke in dev, which is what the guard is for.
+  const autoOrderedFor = useRef(null);
   useEffect(() => {
     if (!isPlanChange || !targetPlan || orderMatchesTarget) return;
-    if (autoOrderRequested.current) return; // React 18 StrictMode runs effects twice in dev
-    autoOrderRequested.current = true;
+    if (autoOrderedFor.current === targetPlan._id) return;
+    autoOrderedFor.current = targetPlan._id;
 
+    setError(null);
     setCreatingOrder(true);
     createOrder(targetPlan._id)
       .catch((err) => setError(err))
       .finally(() => setCreatingOrder(false));
   }, [isPlanChange, targetPlan, orderMatchesTarget, createOrder]);
+
+  // "No order yet" is not the same as "creating an order failed", and the
+  // difference is invisible from `creatingOrder` alone: useEffect runs AFTER
+  // paint, so on arrival there is a render where no order exists, nothing is
+  // in flight, and nothing has gone wrong — the request has simply not been
+  // made yet. Treating that as failure is what put "We couldn't prepare a
+  // payment order" on screen during a perfectly healthy plan change.
+  const autoOrderPending =
+    isPlanChange && !orderMatchesTarget && !error && autoOrderedFor.current !== targetPlan?._id;
 
   if (user && user.role !== ROLES.TENANT_OWNER) {
     return (
@@ -226,7 +243,7 @@ export default function PaymentPage() {
                   ? 'Waiting for Razorpay…'
                   : `Pay ${formatMoney(targetPlan?.price, targetPlan?.currency)}`}
               </Button>
-            ) : creatingOrder ? (
+            ) : creatingOrder || autoOrderPending ? (
               <Spinner label="Preparing your payment…" />
             ) : (
               <>
