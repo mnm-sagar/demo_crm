@@ -191,7 +191,22 @@ export default function PaymentPage() {
           ondismiss: () => setPayingWithRazorpay(false),
         },
       });
-      checkout.on('payment.failed', () => setPayingWithRazorpay(false));
+      // Razorpay hands back a structured reason here — code, description,
+      // reason, and which step it died at. Throwing that away left a failed
+      // payment looking like nothing happened: the button simply reset, with
+      // no explanation anywhere on screen and nothing to act on.
+      checkout.on('payment.failed', (response) => {
+        setPayingWithRazorpay(false);
+        const failure = response?.error || {};
+        // eslint-disable-next-line no-console
+        console.error('[razorpay] payment.failed', failure);
+        const detail = [failure.description, failure.reason && `(${failure.reason})`].filter(Boolean).join(' ');
+        setError({
+          message: detail
+            ? `Razorpay could not complete this payment — ${detail}`
+            : 'Razorpay could not complete this payment. Try again, or use a different method.',
+        });
+      });
       checkout.open();
     } catch (err) {
       setError({ message: err.message || 'Could not open Razorpay checkout.' });
