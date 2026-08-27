@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { adminApi } from '../../api/admin';
 import { useAuth } from '../../hooks/useAuth';
 import ErrorBanner from '../../components/ErrorBanner';
-import Spinner from '../../components/Spinner';
 import { IconTenants, IconUsers, IconPlans, IconPayments, IconCheckCircle, IconArrowRight } from '../../components/icons';
 
 /**
@@ -55,7 +54,27 @@ export default function AdminDashboardPage() {
       </div>
 
       <ErrorBanner error={error} onRetry={load} />
-      {stats === undefined && <Spinner label="Loading platform stats…" />}
+
+      {/* Skeleton tiles rather than a spinner, so the three real numbers land
+          in place instead of pushing the "Manage platform" section down the
+          page when they arrive. */}
+      {stats === undefined && !error && (
+        <div className="dashboard-stats" aria-busy="true">
+          {['Total Tenants', 'Total Users', 'Active Subscriptions'].map((label) => (
+            <div className="stat-tile" key={label}>
+              <span className="stat-tile-icon skeleton-tile-icon" aria-hidden="true" />
+              <div className="stat-tile-body">
+                <p className="stat-tile-label">{label}</p>
+                <span className="skeleton-bar skeleton-bar-lg" aria-hidden="true" />
+                <span className="skeleton-bar skeleton-bar-sub" aria-hidden="true" />
+              </div>
+            </div>
+          ))}
+          <span className="sr-only" role="status">
+            Loading platform stats
+          </span>
+        </div>
+      )}
 
       {stats && (
         <div className="dashboard-stats">
@@ -94,7 +113,7 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      <h2>Manage platform</h2>
+      <h2 className="billing-section-heading">Manage platform</h2>
       <div className="dashboard-stats">
         <Link to="/admin/tenants" className="stat-tile">
           <span className="stat-tile-icon stat-tile-icon-users">

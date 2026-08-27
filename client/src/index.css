@@ -16,12 +16,30 @@
   --color-text-secondary: #4a4763;
   --color-muted: #706c8c;
 
-  /* Status */
+  /* Status — the five-tone semantic scale every badge/banner/toast maps
+     onto (see utils/status.js for the domain -> tone mappings). Each tone
+     is a {fg, bg, border} triple so pills, banners, and toasts can share
+     one palette instead of each inventing its own shade. */
   --color-danger: #d92d20;
   --color-danger-bg: #fdecea;
+  --color-danger-border: #f7cec9;
+  --color-danger-hover: #b3261e;
   --color-success: #12805c;
   --color-success-bg: #e6f6ef;
+  --color-success-border: #bfe5d6;
+  --color-warning: #b25a00;
+  --color-warning-bg: #fdf1e3;
+  --color-warning-border: #f3ddbf;
+  --color-info: #4726b0;
   --color-info-bg: #eef0fe;
+  --color-info-border: #d9dcfb;
+  --color-neutral: #55516f;
+  --color-neutral-bg: #eeecf5;
+  --color-neutral-border: #ddd9ea;
+
+  /* Focus — one visible ring for the entire app. */
+  --focus-ring: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-primary);
+  --focus-ring-danger: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--color-danger);
 
   /* Elevation */
   --shadow-sm: 0 1px 2px rgba(28, 20, 61, 0.06);
@@ -135,81 +153,161 @@ legend {
   color: var(--color-text-secondary);
 }
 
-button[type='submit'],
-button:not(.link-button):not(.secondary):not(.app-logout-button) {
-  background: var(--color-primary);
-  color: #fff;
-  border: none;
-  padding: 0.6rem 1.2rem;
+/* ===================== Buttons =====================
+   ONE system for every clickable action (see components/Button.jsx). This
+   replaced a global `button:not(.link-button):not(.secondary)…` catch-all
+   that silently made every unclassed <button> a primary CTA — so a page
+   could easily end up with four "primary" actions competing. Nothing is
+   styled by element type any more: an action opts in to `.btn` plus
+   exactly ONE variant.
+
+     .btn-primary       filled violet   the single main action of a view
+     .btn-secondary     outlined        the alternative beside it (Cancel)
+     .btn-ghost         transparent     low-emphasis toolbar/row action
+     .btn-ghost-danger  transparent     low-emphasis DESTRUCTIVE row action
+     .btn-danger        filled red      a confirmed destructive action
+     .btn-link          text only       inline in prose, reads as a link
+
+   Modifiers: .btn-sm (compact — table rows, pagination), .btn-icon
+   (square, icon-only — the element MUST carry aria-label), .btn-block.
+   <Link>s that read as buttons use the same classes (buttonClass()).
+
+   All variants share one height/padding/radius rhythm via --btn-h so a row
+   of mixed variants lines up exactly.
+*/
+.btn {
+  --btn-h: 38px;
+  --btn-px: 1rem;
+  --btn-focus: var(--focus-ring);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: var(--btn-h);
+  padding: 0 var(--btn-px);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 0.88rem;
   font-weight: 600;
-  box-shadow: var(--shadow-sm);
-  transition: background 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease,
+    transform 80ms ease;
 }
-button[type='submit']:hover:not(:disabled),
-button:not(.link-button):not(.secondary):not(.app-logout-button):hover:not(:disabled) {
-  background: var(--color-primary-dark);
-  box-shadow: var(--shadow-md);
+.btn:focus-visible {
+  outline: none;
+  box-shadow: var(--btn-focus);
 }
-button:disabled {
+.btn:disabled,
+.btn[aria-disabled='true'] {
   opacity: 0.55;
   cursor: not-allowed;
   box-shadow: none;
 }
-button.secondary {
+/* A pressed button should feel pressed — 1px is enough to register without
+   shifting the row it sits in. */
+.btn:not(:disabled):active {
+  transform: translateY(1px);
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: var(--color-primary-contrast);
+  box-shadow: var(--shadow-sm);
+}
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-dark);
+  box-shadow: var(--shadow-md);
+}
+
+.btn-secondary {
   background: var(--color-surface);
   color: var(--color-text);
-  border: 1px solid var(--color-border);
-  padding: 0.6rem 1.2rem;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
+  border-color: var(--color-border);
 }
-button.secondary:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+.btn-secondary:hover:not(:disabled) {
   background: var(--color-bg-subtle);
+  border-color: var(--color-border-strong);
 }
-button.danger,
-.link-button.danger {
+
+.btn-ghost {
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+/* Destructive, but low-emphasis until you reach for it — the resting state
+   is the same weight as its non-destructive siblings so a table row isn't a
+   wall of red, and the danger colour only appears on hover/focus. */
+.btn-ghost-danger {
+  background: transparent;
+  color: var(--color-muted);
+  --btn-focus: var(--focus-ring-danger);
+}
+.btn-ghost-danger:hover:not(:disabled) {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+
+.btn-danger {
   background: var(--color-danger);
+  color: #fff;
+  box-shadow: var(--shadow-sm);
+  --btn-focus: var(--focus-ring-danger);
 }
-button.danger:hover:not(:disabled) {
-  background: #b3261e;
+.btn-danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+  box-shadow: var(--shadow-md);
 }
-.link-button {
+
+.btn-link {
+  --btn-h: auto;
+  --btn-px: 0;
   background: none;
-  border: none;
   color: var(--color-primary);
-  padding: 0;
-  font-weight: 600;
+  min-height: 0;
 }
-.link-button:hover:not(:disabled) {
+.btn-link:hover:not(:disabled) {
   color: var(--color-primary-dark);
   text-decoration: underline;
 }
-.link-button.danger {
-  color: var(--color-danger);
-  background: none;
-}
-.link-button.danger:hover:not(:disabled) {
-  color: #b3261e;
+.btn-link:not(:disabled):active {
+  transform: none;
 }
 
-.button-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  background: var(--color-primary);
-  color: #fff;
-  padding: 0.55rem 1.1rem;
-  border-radius: var(--radius-sm);
-  text-decoration: none;
-  font-weight: 600;
-  box-shadow: var(--shadow-sm);
-  transition: background 120ms ease, box-shadow 120ms ease;
+.btn-sm {
+  --btn-h: 30px;
+  --btn-px: 0.6rem;
+  font-size: 0.8rem;
+  gap: 0.3rem;
 }
-.button-link:hover {
-  background: var(--color-primary-dark);
-  box-shadow: var(--shadow-md);
+.btn-icon {
+  --btn-px: 0;
+  width: var(--btn-h);
+  flex-shrink: 0;
+}
+.btn-block {
+  width: 100%;
+}
+
+/* In-button loading state (Button's `loading` prop): the spinner appears
+   next to the label rather than replacing it, so the label doesn't change
+   and the button doesn't resize mid-request. */
+.btn-spinner {
+  width: 0.9em;
+  height: 0.9em;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  opacity: 0.85;
+  animation: spin 640ms linear infinite;
 }
 
 .icon {
@@ -363,24 +461,6 @@ button.danger:hover:not(:disabled) {
   letter-spacing: 0.04em;
   font-weight: 650;
 }
-.app-logout-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  background: transparent;
-  border: 1px solid var(--color-border);
-  color: var(--color-text-secondary);
-  padding: 0.42rem 0.8rem;
-  border-radius: var(--radius-sm);
-  font-weight: 600;
-  font-size: 0.84rem;
-}
-.app-logout-button:hover {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
-}
-
 .app-main {
   flex: 1;
   padding: var(--space-6);
@@ -662,15 +742,6 @@ button.danger:hover:not(:disabled) {
   font-size: 0.85rem;
   color: var(--color-muted);
 }
-.onboarding-topbar-logout {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  background: none;
-  border: none;
-  padding: 0;
-  cursor: pointer;
-}
 
 .onboarding-steps {
   list-style: none;
@@ -800,9 +871,6 @@ button.danger:hover:not(:disabled) {
   font-size: 1.2rem;
   color: var(--color-primary-dark);
 }
-.payment-card button[type='button'] {
-  width: 100%;
-}
 .payment-trust-list {
   list-style: none;
   margin: var(--space-5) 0 0;
@@ -902,9 +970,6 @@ button.danger:hover:not(:disabled) {
   margin: 0;
   font-weight: 650;
 }
-.success-card button {
-  width: 100%;
-}
 
 /* ===================== Pricing cards (shared by Home, Pricing) ===================== */
 .pricing-grid {
@@ -978,8 +1043,7 @@ button.danger:hover:not(:disabled) {
   color: var(--color-primary);
   flex-shrink: 0;
 }
-.pricing-card button {
-  width: 100%;
+.pricing-card .btn {
   margin-top: 0.25rem;
 }
 
@@ -1200,25 +1264,53 @@ button.danger:hover:not(:disabled) {
   border-top: 1px solid var(--color-border);
 }
 .permission-group-title {
-  margin: 0 0 0.5rem;
-  font-size: 0.82rem;
-  font-weight: 600;
+  margin: 0 0 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--color-text-muted, #6b7280);
+  letter-spacing: 0.05em;
+  /* Was var(--color-text-muted, …) — a token that doesn't exist in this
+     system, so it silently fell back to an off-palette grey. */
+  color: var(--color-muted);
 }
-.permission-group .checkbox-option {
+/* Two columns where there's room: the Lead Management group has six
+   permissions and a single column pushed the drawer's Save button below the
+   fold. Collapses to one column in a narrow drawer. */
+.permission-group-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.1rem 0.9rem;
+}
+/* Scoped to the grid, not to .permission-group, so the Super Admin's plan
+   "Features" fieldset (which reuses .permission-group-options without the
+   surrounding group wrapper) gets exactly the same checkbox rhythm. */
+.permission-group-options .checkbox-option {
   display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
   margin-right: 0;
+  margin-bottom: 0.3rem;
+  padding: 0.15rem 0;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  cursor: pointer;
 }
-.permission-group input:disabled + * ,
-.permission-group .checkbox-option:has(input:disabled) {
-  opacity: 0.55;
+.permission-group-options .checkbox-option input {
+  margin: 0.15rem 0 0;
+  flex-shrink: 0;
+}
+.permission-group-options .checkbox-option:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.checkbox-option input {
+  accent-color: var(--color-primary);
 }
 
 /* ===================== Filters / tables ===================== */
 .filter-bar {
   display: flex;
+  align-items: stretch;
   gap: 0.6rem;
   margin-bottom: var(--space-4);
   flex-wrap: wrap;
@@ -1227,6 +1319,29 @@ button.danger:hover:not(:disabled) {
 .filter-bar select {
   flex: 1;
   min-width: 160px;
+}
+/* Search gets roughly double the width of the narrower filters beside it —
+   it's the field people actually type into. */
+.filter-search {
+  position: relative;
+  display: flex;
+  flex: 2;
+  min-width: 220px;
+}
+.filter-search input {
+  width: 100%;
+  padding-left: 2.1rem;
+}
+.filter-search-icon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.filter-bar .btn {
+  align-self: stretch;
 }
 .data-table {
   width: 100%;
@@ -1318,56 +1433,127 @@ button.danger:hover:not(:disabled) {
 .pagination {
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.75rem;
   margin-top: var(--space-4);
   font-size: 0.86rem;
   color: var(--color-text-secondary);
 }
-.pagination button {
-  padding: 0.4rem 0.85rem;
+/* Page counter takes the middle so Previous/Next sit at fixed edges and
+   don't shuffle sideways as the "Page 9 of 10" label changes width. */
+.pagination-status {
+  flex: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ===================== Badges / banners ===================== */
+/* ===================== Badges =====================
+   One pill, five tones, mapped per-domain in utils/status.js — lead status,
+   payment status, subscription status and user active/inactive all resolve
+   through the same scale instead of each picking its own colour. The thin
+   tinted border keeps light-background pills from dissolving into the
+   zebra-striped table rows behind them. */
 .badge {
-  display: inline-block;
-  padding: 0.2rem 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem;
   border-radius: 999px;
-  background: var(--color-info-bg);
-  color: var(--color-primary-dark);
+  border: 1px solid transparent;
   font-size: 0.72rem;
   font-weight: 650;
+  line-height: 1.5;
+  white-space: nowrap;
 }
-.badge-active {
+.badge-neutral {
+  background: var(--color-neutral-bg);
+  color: var(--color-neutral);
+  border-color: var(--color-neutral-border);
+}
+.badge-info {
+  background: var(--color-info-bg);
+  color: var(--color-info);
+  border-color: var(--color-info-border);
+}
+.badge-success {
   background: var(--color-success-bg);
   color: var(--color-success);
+  border-color: var(--color-success-border);
 }
-.badge-inactive {
+.badge-warning {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  border-color: var(--color-warning-border);
+}
+.badge-danger {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  border-color: var(--color-danger-border);
 }
 .banner {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
+  gap: 0.6rem;
   padding: 0.7rem 0.95rem;
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
   margin-bottom: var(--space-3);
   font-size: 0.88rem;
 }
+.banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.banner svg {
+  flex-shrink: 0;
+}
 .banner-error {
   background: var(--color-danger-bg);
   color: var(--color-danger);
+  border-color: var(--color-danger-border);
+}
+.banner-error .btn-link {
+  color: var(--color-danger);
+  text-decoration: underline;
+}
+.banner-error .btn-link:hover:not(:disabled) {
+  color: var(--color-danger-hover);
 }
 .banner-info {
   background: var(--color-info-bg);
-  color: var(--color-primary-dark);
+  color: var(--color-info);
+  border-color: var(--color-info-border);
 }
 
+/* ===================== Spinner =====================
+   This used to be the literal text "Loading…" with no animation at all. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .spinner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   padding: var(--space-4);
   color: var(--color-muted);
   font-size: 0.88rem;
+}
+.spinner-inline {
+  display: inline-flex;
+  padding: 0;
+}
+.spinner-ring {
+  width: var(--spinner-size, 20px);
+  height: var(--spinner-size, 20px);
+  flex-shrink: 0;
+  border-radius: 50%;
+  /* Track + one bright arc: the contrast is what makes the rotation
+     legible, rather than a uniform ring that looks static. */
+  border: 2px solid var(--color-border-strong);
+  border-top-color: var(--color-primary);
+  animation: spin 720ms linear infinite;
 }
 .full-page-spinner {
   min-height: 100vh;
@@ -1447,24 +1633,6 @@ button.danger:hover:not(:disabled) {
   align-items: center;
   gap: var(--space-3);
   flex-shrink: 0;
-}
-.drawer-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  flex-shrink: 0;
-  padding: 0;
-}
-.drawer-close:hover {
-  background: var(--color-bg-subtle);
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
 }
 .drawer-body {
   flex: 1;
@@ -1684,9 +1852,14 @@ a.stat-tile:hover {
   overflow: hidden;
 }
 .status-breakdown-bar-fill {
+  /* Was missing `display: block` — as an inline <span> the width/height
+     were ignored outright, so every bar rendered as an empty grey track and
+     the breakdown communicated nothing. */
+  display: block;
   height: 100%;
   background: var(--color-primary);
   border-radius: 999px;
+  transition: width 220ms ease;
 }
 .status-breakdown-count {
   width: 1.6rem;
@@ -1738,4 +1911,487 @@ a.stat-tile:hover {
 }
 .module-row-hint a {
   font-weight: 600;
+}
+
+/* ===================== Utilities ===================== */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ===================== Focus =====================
+   One visible ring for the whole app. `:focus-visible` (not `:focus`) so a
+   mouse click doesn't leave a ring behind, but every keyboard tab stop is
+   unmistakably marked — previously this was inconsistent and several
+   controls had no ring at all, which made keyboard navigation guesswork.
+   `.btn` sets its own (variant-tinted) ring above and opts out here. */
+a:focus-visible,
+summary:focus-visible,
+[tabindex]:focus-visible,
+button:not(.btn):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+input[type='checkbox']:focus-visible,
+input[type='radio']:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+/* Text inputs already show a ring on any focus (including click), which is
+   the expected affordance for a field — keep that and suppress the outline
+   so the two don't double up. */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+}
+
+/* ===================== Table row actions =====================
+   Row actions used to be bare text links ("Deactivate", "Delete") that
+   wrapped, shifted column widths, and gave no real hit target. They're now
+   square icon buttons with an aria-label + native tooltip, identical across
+   Users, Plans and Tenants. Destructive stays visually distinct via
+   .btn-ghost-danger (neutral at rest, red on hover/focus). */
+.row-actions {
+  display: flex;
+  gap: 0.15rem;
+  align-items: center;
+  justify-content: flex-end;
+}
+.data-table th.col-actions,
+.data-table td.col-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+}
+/* Actions stay quiet until the row is engaged with, so a long table reads as
+   data rather than as a grid of buttons. Anything focused stays visible
+   regardless, so keyboard users never chase an invisible control. */
+.data-table .row-actions .btn {
+  opacity: 0.6;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.data-table tr:hover .row-actions .btn,
+.data-table .row-actions .btn:focus-visible,
+.data-table .row-actions .btn:hover {
+  opacity: 1;
+}
+@media (hover: none) {
+  .data-table .row-actions .btn {
+    opacity: 1;
+  }
+}
+
+/* Disclosure control for an expandable row (Admin > Tenants). */
+.row-disclosure {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--color-primary);
+  text-align: left;
+}
+.row-disclosure:hover {
+  color: var(--color-primary-dark);
+  text-decoration: underline;
+}
+.row-disclosure-chevron {
+  color: var(--color-muted);
+  transition: transform 140ms ease;
+  flex-shrink: 0;
+}
+.row-disclosure[aria-expanded='true'] .row-disclosure-chevron {
+  transform: rotate(90deg);
+}
+
+/* ===================== Loading skeletons =====================
+   Table pages hold their real column layout while data loads (see
+   components/TableSkeleton.jsx) instead of collapsing to a spinner and then
+   jumping when rows arrive. */
+@keyframes skeleton-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+.skeleton-bar {
+  display: block;
+  height: 0.7rem;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--color-bg-subtle), var(--color-border) 50%, var(--color-bg-subtle));
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+.skeleton-row td {
+  /* Match a populated row's height exactly so the swap is invisible. */
+  height: 41px;
+}
+.skeleton-row:hover {
+  background: inherit;
+}
+/* Stat-tile skeletons (Super Admin overview) — sized to the real
+   .stat-tile-value / .stat-tile-sub they stand in for. */
+.skeleton-bar-lg {
+  height: 1.05rem;
+  width: 3.5rem;
+  margin: 0.2rem 0 0.35rem;
+}
+.skeleton-bar-sub {
+  height: 0.6rem;
+  width: 7rem;
+}
+.skeleton-tile-icon {
+  background: var(--color-bg-subtle);
+  animation: skeleton-pulse 1.4s ease-in-out infinite;
+}
+
+/* ===================== Toasts =====================
+   Transient confirmation that an action landed (context/ToastContext.jsx).
+   Bottom-right so it never covers the page header or a drawer's own header
+   actions; the stack grows upward from the newest. */
+.toast-viewport {
+  position: fixed;
+  bottom: var(--space-5);
+  right: var(--space-5);
+  z-index: 80;
+  display: flex;
+  flex-direction: column-reverse;
+  gap: var(--space-2);
+  width: min(360px, calc(100vw - 2 * var(--space-4)));
+  pointer-events: none;
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.7rem 0.75rem 0.7rem 0.85rem;
+  border-radius: var(--radius);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.87rem;
+  line-height: 1.45;
+  color: var(--color-text);
+  animation: toast-in 200ms cubic-bezier(0.16, 0.84, 0.44, 1);
+}
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-icon {
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.toast-success {
+  border-color: var(--color-success-border);
+}
+.toast-success .toast-icon {
+  color: var(--color-success);
+}
+.toast-error {
+  border-color: var(--color-danger-border);
+}
+.toast-error .toast-icon {
+  color: var(--color-danger);
+}
+.toast-info .toast-icon {
+  color: var(--color-primary);
+}
+.toast-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-muted);
+}
+.toast-close:hover {
+  background: var(--color-bg-subtle);
+  color: var(--color-text);
+}
+
+@media (max-width: 560px) {
+  .toast-viewport {
+    left: var(--space-4);
+    right: var(--space-4);
+    bottom: var(--space-4);
+    width: auto;
+  }
+}
+
+/* ===================== Confirm dialog =====================
+   Styled replacement for window.confirm() (components/ConfirmDialog.jsx).
+   Same backdrop/elevation language as .drawer-overlay so the two modal
+   surfaces read as one family. */
+.confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgba(23, 17, 46, 0.45);
+  animation: drawer-backdrop-in 140ms ease;
+}
+@keyframes confirm-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.confirm-panel {
+  width: min(420px, 100%);
+  background: var(--color-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  padding: var(--space-5);
+  animation: confirm-in 180ms cubic-bezier(0.16, 0.84, 0.44, 1);
+}
+.confirm-body {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.confirm-icon {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.confirm-icon-danger {
+  background: var(--color-danger-bg);
+  color: var(--color-danger);
+}
+.confirm-icon-primary {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+.confirm-text {
+  min-width: 0;
+}
+.confirm-title {
+  margin: 0.25rem 0 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+.confirm-message {
+  margin: 0.35rem 0 0;
+  font-size: 0.88rem;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+/* ===================== Form polish ===================== */
+/* Required marker: a real element rather than a bare "*" typed into the
+   label text, so it can be styled once and hidden from screen readers
+   (the input's own `required` already announces it). */
+.required-marker {
+  color: var(--color-danger);
+  font-weight: 700;
+  margin-left: 0.15rem;
+}
+.field-hint {
+  font-weight: 500;
+  font-size: 0.78rem;
+  color: var(--color-muted);
+  margin-top: -0.1rem;
+}
+/* Stretch real text/number/date fields to their label's width. Explicitly
+   NOT checkboxes or radios — a 100%-wide checkbox fills its grid cell and
+   flings its own label text to the far side of the column. */
+label > input:not([type='checkbox']):not([type='radio']),
+label > select,
+label > textarea {
+  width: 100%;
+}
+.form-actions {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+}
+/* Separates a destructive action from the routine ones beside it. */
+.form-actions-split {
+  justify-content: space-between;
+  width: 100%;
+}
+fieldset {
+  min-width: 0;
+}
+
+/* ===================== Table refinements ===================== */
+/* Narrow viewports scroll the table horizontally inside its own box rather
+   than forcing the whole page sideways. */
+.table-scroll {
+  overflow-x: auto;
+  /* Room for the table's own border-radius/shadow to render un-clipped. */
+  padding-bottom: 2px;
+  margin-bottom: var(--space-1);
+}
+.table-scroll > .data-table {
+  min-width: 640px;
+}
+.data-table td.numeric,
+.data-table th.numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* Monospace treatment for opaque identifiers (Razorpay order/payment ids) —
+   they're for comparing character-by-character, not for reading. */
+.data-table td.identifier {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  color: var(--color-text-secondary);
+}
+.data-table tbody tr {
+  transition: background-color 100ms ease;
+}
+/* Several badges in one cell (a user's per-module access summary) — wrap
+   rather than forcing the column wider. */
+.badge-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+/* Admin > Plans: the inline edit form takes over the whole row. Give it real
+   form padding so it doesn't inherit the cramped table-cell rhythm. */
+.plan-edit-cell {
+  padding: var(--space-4) !important;
+  background: var(--color-surface-alt);
+}
+.plan-edit-cell .form-actions {
+  margin-top: 0;
+}
+
+/* Admin > Tenants: the expanded row's summary facts. */
+.tenant-detail h3 {
+  margin-top: var(--space-4);
+}
+.detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  margin: 0;
+}
+.detail-facts dt {
+  font-size: 0.72rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-muted);
+  margin-bottom: 0.2rem;
+}
+.detail-facts dd {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+/* A nested table inside an expanded row shouldn't add its own scrollbar at
+   normal widths — it has far fewer columns than the parent. */
+.detail-row .table-scroll > .data-table {
+  min-width: 460px;
+}
+.table-empty-inner .btn {
+  margin-top: var(--space-1);
+}
+/* Standalone empty state (not inside a table) — same icon + message +
+   optional action treatment as .table-empty-inner so every "nothing here
+   yet" surface in the app looks like the same component. */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-7) var(--space-4);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius);
+  background: var(--color-surface-alt);
+  color: var(--color-muted);
+  text-align: center;
+}
+.empty-state > svg {
+  color: var(--color-border-strong);
+}
+.empty-state p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+/* Constrain the tenant picker so a single select doesn't stretch across the
+   full page width the way a real multi-field filter bar would. */
+.tenant-picker {
+  flex: 0 1 320px;
+  min-width: 220px;
+  margin-bottom: 0;
+}
+
+/* ===================== Reduced motion =====================
+   Everything above stays legible without movement: the spinners keep their
+   high-contrast arc, the skeleton keeps its tint, panels just appear. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spinner-ring,
+  .btn-spinner {
+    animation: none;
+    border-style: dashed;
+  }
+  .skeleton-bar {
+    animation: none;
+    opacity: 0.8;
+  }
+  .btn:not(:disabled):active {
+    transform: none;
+  }
 }

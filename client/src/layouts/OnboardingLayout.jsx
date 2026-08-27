@@ -1,5 +1,6 @@
 import { Link, useNavigate } from 'react-router-dom';
 import OnboardingSteps from '../components/OnboardingSteps';
+import Button from '../components/Button';
 import { IconLogoMark, IconLogout } from '../components/icons';
 import { useAuth } from '../hooks/useAuth';
 
@@ -33,10 +34,10 @@ export default function OnboardingLayout({ step, wide, children }) {
         {isAuthenticated ? (
           <div className="onboarding-topbar-user">
             <span className="onboarding-topbar-email">{user?.email}</span>
-            <button type="button" className="onboarding-topbar-link onboarding-topbar-logout" onClick={handleLogout}>
+            <Button variant="ghost" size="sm" onClick={handleLogout}>
               <IconLogout size={15} />
               Log out
-            </button>
+            </Button>
           </div>
         ) : (
           <Link to="/login" className="onboarding-topbar-link">

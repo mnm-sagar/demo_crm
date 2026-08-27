@@ -4,9 +4,11 @@ import { useAuth } from '../hooks/useAuth';
 import { billingApi } from '../api/billing';
 import { loadRazorpayCheckout } from '../utils/loadRazorpay';
 import OnboardingLayout from '../layouts/OnboardingLayout';
+import Button from '../components/Button';
 import ErrorBanner from '../components/ErrorBanner';
 import Spinner from '../components/Spinner';
 import { IconCheck, IconCreditCard } from '../components/icons';
+import { useToast } from '../hooks/useToast';
 import { formatMoney, isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
 
@@ -26,6 +28,7 @@ const TRUST_POINTS = [
 export default function PaymentPage() {
   const { user, plan, subscription, order, createOrder, refreshMe } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [payingWithRazorpay, setPayingWithRazorpay] = useState(false);
@@ -41,7 +44,9 @@ export default function PaymentPage() {
   if (user && user.role !== ROLES.TENANT_OWNER) {
     return (
       <div className="page-narrow">
-        <div className="banner banner-error">Only the company owner can manage billing.</div>
+        <div className="banner banner-error" role="alert">
+          <span className="banner-text">Only the company owner can manage billing.</span>
+        </div>
       </div>
     );
   }
@@ -91,6 +96,9 @@ export default function PaymentPage() {
               razorpay_signature: response.razorpay_signature,
             });
             await refreshMe();
+            // Only fires after the BACKEND verified the signature — never
+            // off Razorpay's client-side success alone (CLAUDE.md §8).
+            toast.success('Payment verified — your subscription is active');
             navigate('/payment/success', { replace: true });
           } catch (err) {
             // INVALID_SIGNATURE (or any other verify failure) — the
@@ -147,18 +155,18 @@ export default function PaymentPage() {
         {!verifying && (
           <>
             {order ? (
-              <button type="button" onClick={handlePay} disabled={payingWithRazorpay}>
+              <Button block onClick={handlePay} loading={payingWithRazorpay}>
                 {payingWithRazorpay ? 'Waiting for Razorpay…' : `Pay ${formatMoney(plan?.price, plan?.currency)}`}
-              </button>
+              </Button>
             ) : (
               <>
                 <p className="muted small">
                   A payment order hasn't been created yet (billing may have been briefly unavailable during
                   registration).
                 </p>
-                <button type="button" onClick={handleCreateOrder} disabled={creatingOrder || !plan}>
-                  {creatingOrder ? 'Creating order…' : 'Create payment order'}
-                </button>
+                <Button block onClick={handleCreateOrder} loading={creatingOrder} disabled={!plan}>
+                  Create payment order
+                </Button>
               </>
             )}
           </>

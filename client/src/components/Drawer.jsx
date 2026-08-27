@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import Button from './Button';
 import { IconX } from './icons';
 
 /**
@@ -53,9 +54,9 @@ export default function Drawer({ title, subtitle, onClose, children, width = 480
           </div>
           <div className="drawer-header-actions">
             {headerActions}
-            <button type="button" className="drawer-close" onClick={onClose} aria-label="Close">
+            <Button variant="ghost" iconOnly onClick={onClose} aria-label="Close" title="Close">
               <IconX size={16} />
-            </button>
+            </Button>
           </div>
         </div>
         <div className="drawer-body">{children}</div>

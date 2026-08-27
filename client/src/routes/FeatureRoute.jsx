@@ -1,5 +1,7 @@
 import { Link, Navigate, Outlet } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { buttonClass } from '../components/Button';
+import { IconAlertCircle } from '../components/icons';
 import { hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
 
@@ -38,10 +40,15 @@ export default function FeatureRoute({ feature, permission }) {
   if (!isSubscriptionActive(subscription)) {
     return (
       <div className="page-narrow">
-        <div className="banner banner-error">
-          <span>An active subscription is required to use this module.</span>
+        <div className="banner banner-error" role="alert">
+          <IconAlertCircle size={17} />
+          <span className="banner-text">An active subscription is required to use this module.</span>
         </div>
-        {user?.role === ROLES.TENANT_OWNER && <Link to="/payment">Complete payment</Link>}
+        {user?.role === ROLES.TENANT_OWNER && (
+          <Link to="/payment" className={buttonClass({ variant: 'primary' })}>
+            Complete payment
+          </Link>
+        )}
       </div>
     );
   }
@@ -49,12 +56,18 @@ export default function FeatureRoute({ feature, permission }) {
   if (!hasFeature(plan, feature)) {
     return (
       <div className="page-narrow">
-        <div className="banner banner-error">
-          <span>
+        <div className="banner banner-error" role="alert">
+          <IconAlertCircle size={17} />
+          <span className="banner-text">
             This module ({feature.replace('_', ' ').toLowerCase()}) is not included in your current plan. Upgrade to
             Full CRM to unlock it.
           </span>
         </div>
+        {user?.role === ROLES.TENANT_OWNER && (
+          <Link to="/pricing" className={buttonClass({ variant: 'primary' })}>
+            View plans
+          </Link>
+        )}
       </div>
     );
   }

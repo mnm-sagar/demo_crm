@@ -2,9 +2,12 @@ import { useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { usersApi } from '../../api/users';
 import { useAuth } from '../../hooks/useAuth';
+import { useToast } from '../../hooks/useToast';
+import Button from '../../components/Button';
 import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import PermissionMatrix from '../../components/PermissionMatrix';
+import RequiredMark from '../../components/RequiredMark';
 import { DEFAULT_TENANT_USER_PERMISSIONS, ROLES } from '../../utils/constants';
 
 // POST /api/users always creates a TENANT_USER — there is no role field to
@@ -23,6 +26,7 @@ import { DEFAULT_TENANT_USER_PERMISSIONS, ROLES } from '../../utils/constants';
 // field entirely and the new user gets the server-side default.
 export default function UserNewPage() {
   const navigate = useNavigate();
+  const toast = useToast();
   const { user, plan } = useAuth();
   const { refreshUsers } = useOutletContext() ?? {};
   const isOwner = user?.role === ROLES.TENANT_OWNER;
@@ -46,6 +50,7 @@ export default function UserNewPage() {
     try {
       await usersApi.create(isOwner ? { ...form, permissions } : { ...form });
       refreshUsers?.();
+      toast.success(`User "${form.name}" created`);
       navigate('/users', { replace: true });
     } catch (err) {
       setError(err);
@@ -55,19 +60,28 @@ export default function UserNewPage() {
   }
 
   return (
-    <Drawer title="New User" onClose={handleClose}>
+    <Drawer title="New User" subtitle="Invite a teammate to this workspace" onClose={handleClose} width={540}>
       <form className="form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
         <label>
-          Name *
-          <input name="name" required value={form.name} onChange={handleChange} />
+          <span>
+            Name
+            <RequiredMark />
+          </span>
+          <input name="name" required value={form.name} onChange={handleChange} autoFocus />
         </label>
         <label>
-          Email *
+          <span>
+            Email
+            <RequiredMark />
+          </span>
           <input type="email" name="email" required value={form.email} onChange={handleChange} />
         </label>
         <label>
-          Password *
+          <span>
+            Password
+            <RequiredMark />
+          </span>
           <input
             type="password"
             name="password"
@@ -75,7 +89,11 @@ export default function UserNewPage() {
             minLength={8}
             value={form.password}
             onChange={handleChange}
+            aria-describedby="new-user-password-hint"
           />
+          <span className="field-hint" id="new-user-password-hint">
+            At least 8 characters. Share it with them directly — this is the only time it's shown.
+          </span>
         </label>
         {isOwner ? (
           <PermissionMatrix value={permissions} onChange={setPermissions} plan={plan} />
@@ -86,12 +104,12 @@ export default function UserNewPage() {
           </p>
         )}
         <div className="form-actions">
-          <button type="submit" disabled={submitting}>
-            {submitting ? 'Creating…' : 'Create User'}
-          </button>
-          <button type="button" className="secondary" onClick={handleClose}>
+          <Button type="submit" loading={submitting}>
+            Create User
+          </Button>
+          <Button type="button" variant="secondary" onClick={handleClose} disabled={submitting}>
             Cancel
-          </button>
+          </Button>
         </div>
       </form>
     </Drawer>

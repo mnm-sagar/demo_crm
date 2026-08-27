@@ -1,5 +1,6 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import Button from '../components/Button';
 import { hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
 import { FEATURES, PERMISSIONS, ROLES } from '../utils/constants';
 import {
@@ -159,10 +160,10 @@ export default function AppLayout() {
                 <span className="role-tag">{user.role.replace('_', ' ')}</span>
               </span>
             )}
-            <button type="button" className="app-logout-button" onClick={handleLogout}>
+            <Button variant="secondary" size="sm" onClick={handleLogout}>
               <IconLogout size={16} />
               Logout
-            </button>
+            </Button>
           </div>
         </header>
 

@@ -1,3 +1,4 @@
+import Button from './Button';
 import { IconCheck } from './icons';
 import { featureLabel, formatMoney } from '../utils/format';
 
@@ -24,9 +25,16 @@ export default function PricingCard({ plan, highlight, onSelect, ctaLabel = 'Cho
         ))}
       </ul>
       {onSelect && (
-        <button type="button" className={highlight ? '' : 'secondary'} onClick={() => onSelect(plan)}>
+        <Button
+          variant={highlight ? 'primary' : 'secondary'}
+          block
+          onClick={() => onSelect(plan)}
+          // The grid can hold several plans with identical CTA text — name
+          // the plan so each button has a distinct accessible name.
+          aria-label={`${ctaLabel}: ${plan.name}`}
+        >
           {ctaLabel}
-        </button>
+        </Button>
       )}
     </div>
   );

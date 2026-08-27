@@ -1,5 +1,6 @@
 import { Outlet } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { IconAlertCircle } from '../components/icons';
 
 /**
  * UX-only gate (see ProtectedRoute.jsx's header comment) — hides a
@@ -14,8 +15,9 @@ export default function RoleRoute({ roles }) {
   if (!user || !roles.includes(user.role)) {
     return (
       <div className="page-narrow">
-        <div className="banner banner-error">
-          <span>You do not have permission to view this page.</span>
+        <div className="banner banner-error" role="alert">
+          <IconAlertCircle size={17} />
+          <span className="banner-text">You do not have permission to view this page.</span>
         </div>
       </div>
     );

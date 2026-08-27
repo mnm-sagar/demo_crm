@@ -2,13 +2,28 @@ import { useEffect, useState } from 'react';
 import { Link, Outlet } from 'react-router-dom';
 import { leadsApi } from '../../api/leads';
 import { usersApi } from '../../api/users';
+import Badge from '../../components/Badge';
+import Button, { buttonClass } from '../../components/Button';
 import ErrorBanner from '../../components/ErrorBanner';
-import Spinner from '../../components/Spinner';
 import Pagination from '../../components/Pagination';
-import { IconInbox } from '../../components/icons';
-import { formatDate } from '../../utils/format';
+import RelativeTime from '../../components/RelativeTime';
+import TableSkeleton from '../../components/TableSkeleton';
+import { IconInbox, IconSearch } from '../../components/icons';
+import { leadStatusTone, statusLabel } from '../../utils/status';
 import { LEAD_STATUS, ROLES } from '../../utils/constants';
 import { useAuth } from '../../hooks/useAuth';
+
+// Column widths for the loading skeleton, mirroring the real row's shape so
+// the table doesn't resize when data lands.
+const SKELETON_COLUMNS = [
+  { width: '65%' },
+  { width: '55%' },
+  { width: '75%' },
+  { width: '45%' },
+  { width: '4.5rem' },
+  { width: '50%' },
+  { width: '3.5rem' },
+];
 
 export default function LeadListPage() {
   const { user } = useAuth();
@@ -77,25 +92,32 @@ export default function LeadListPage() {
     return userMap?.get(lead.assignedUserId) || lead.assignedUserId;
   }
 
+  const filtersActive = Boolean(search || status || source);
+
   return (
     <div className="page">
       <div className="page-header">
         <h1>Leads</h1>
         {isOwner && (
-          <Link to="/leads/new" className="button-link">
+          <Link to="/leads/new" className={buttonClass({ variant: 'primary' })}>
             New Lead
           </Link>
         )}
       </div>
 
-      <form className="filter-bar" onSubmit={handleSearchSubmit}>
-        <input
-          type="search"
-          placeholder="Search name, email, phone, company…"
-          value={searchInput}
-          onChange={(e) => setSearchInput(e.target.value)}
-        />
+      <form className="filter-bar" onSubmit={handleSearchSubmit} role="search">
+        <div className="filter-search">
+          <IconSearch size={16} className="filter-search-icon" />
+          <input
+            type="search"
+            aria-label="Search leads"
+            placeholder="Search name, email, phone, company…"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+          />
+        </div>
         <select
+          aria-label="Filter by status"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value);
@@ -105,11 +127,12 @@ export default function LeadListPage() {
           <option value="">All statuses</option>
           {LEAD_STATUS.map((s) => (
             <option key={s} value={s}>
-              {s}
+              {statusLabel(s)}
             </option>
           ))}
         </select>
         <input
+          aria-label="Filter by source"
           placeholder="Source"
           value={source}
           onChange={(e) => {
@@ -117,65 +140,83 @@ export default function LeadListPage() {
             setPage(1);
           }}
         />
-        <button type="submit">Search</button>
+        <Button type="submit" variant="secondary">
+          Search
+        </Button>
       </form>
 
       <ErrorBanner error={error} onRetry={load} />
-      {loading && <Spinner />}
 
-      {!loading && !error && (
+      {!error && (
         <>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Company</th>
-                <th>Contact</th>
-                <th>Source</th>
-                <th className="nowrap">Status</th>
-                <th>Assigned</th>
-                <th className="nowrap">Created</th>
-              </tr>
-            </thead>
-            <tbody>
-              {leads.length === 0 && (
+          <div className="table-scroll">
+            <table className="data-table" aria-busy={loading}>
+              <thead>
                 <tr>
-                  <td colSpan={7} className="table-empty">
-                    <div className="table-empty-inner">
-                      <IconInbox size={26} />
-                      <p>
-                        {search || status || source
-                          ? 'No leads match these filters.'
-                          : isOwner
-                            ? 'No leads yet.'
-                            : 'No leads assigned to you yet.'}
-                      </p>
-                      {isOwner && !search && !status && !source && <Link to="/leads/new">Create your first lead</Link>}
-                    </div>
-                  </td>
+                  <th>Name</th>
+                  <th>Company</th>
+                  <th>Contact</th>
+                  {/* Sources are short single tokens ("qa-script", "referral")
+                      — left to wrap they break at the hyphen and read as two
+                      words. The table scrolls if a long one ever widens it. */}
+                  <th className="nowrap">Source</th>
+                  <th className="nowrap">Status</th>
+                  <th>Assigned</th>
+                  <th className="nowrap">Created</th>
                 </tr>
-              )}
-              {leads.map((lead) => (
-                <tr key={lead._id}>
-                  <td>
-                    <Link to={`/leads/${lead._id}`}>{lead.name}</Link>
-                  </td>
-                  <td>{lead.company || '—'}</td>
-                  <td>
-                    {lead.email || '—'}
-                    <br />
-                    <span className="muted small">{lead.phone || ''}</span>
-                  </td>
-                  <td>{lead.source || '—'}</td>
-                  <td className="nowrap">
-                    <span className="badge">{lead.status}</span>
-                  </td>
-                  <td>{assigneeLabel(lead)}</td>
-                  <td className="nowrap">{formatDate(lead.createdAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {loading && <TableSkeleton rows={6} columns={SKELETON_COLUMNS} />}
+
+                {!loading && leads.length === 0 && (
+                  <tr>
+                    <td colSpan={7} className="table-empty">
+                      <div className="table-empty-inner">
+                        <IconInbox size={26} />
+                        <p>
+                          {filtersActive
+                            ? 'No leads match these filters.'
+                            : isOwner
+                              ? 'No leads yet.'
+                              : 'No leads assigned to you yet.'}
+                        </p>
+                        {isOwner && !filtersActive && (
+                          <Link to="/leads/new" className={buttonClass({ variant: 'secondary', size: 'sm' })}>
+                            Create your first lead
+                          </Link>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+
+                {!loading &&
+                  leads.map((lead) => (
+                    <tr key={lead._id}>
+                      <td>
+                        <Link to={`/leads/${lead._id}`}>{lead.name}</Link>
+                      </td>
+                      <td>{lead.company || '—'}</td>
+                      <td>
+                        {lead.email || '—'}
+                        <br />
+                        <span className="muted small">{lead.phone || ''}</span>
+                      </td>
+                      <td className="nowrap">{lead.source || '—'}</td>
+                      <td className="nowrap">
+                        <Badge tone={leadStatusTone(lead.status)}>{statusLabel(lead.status)}</Badge>
+                      </td>
+                      <td>{assigneeLabel(lead)}</td>
+                      {/* List column: relative ("3h ago"), absolute on hover
+                          — see the date convention note in utils/format.js. */}
+                      <td className="nowrap muted">
+                        <RelativeTime value={lead.createdAt} />
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
 
           <Pagination pagination={pagination} onPageChange={setPage} />
         </>

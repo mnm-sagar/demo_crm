@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import Button from '../components/Button';
 import ErrorBanner from '../components/ErrorBanner';
 import FullPageSpinner from '../components/FullPageSpinner';
+import RequiredMark from '../components/RequiredMark';
 import { IconCheck, IconLogoMark, IconShield } from '../components/icons';
 import { isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
@@ -96,18 +98,39 @@ export default function LoginPage() {
           <ErrorBanner error={error} />
 
           <label>
-            Email
-            <input type="email" name="email" required value={form.email} onChange={handleChange} autoFocus />
+            <span>
+              Email
+              <RequiredMark />
+            </span>
+            <input
+              type="email"
+              name="email"
+              required
+              value={form.email}
+              onChange={handleChange}
+              autoFocus
+              autoComplete="email"
+            />
           </label>
 
           <label>
-            Password
-            <input type="password" name="password" required value={form.password} onChange={handleChange} />
+            <span>
+              Password
+              <RequiredMark />
+            </span>
+            <input
+              type="password"
+              name="password"
+              required
+              value={form.password}
+              onChange={handleChange}
+              autoComplete="current-password"
+            />
           </label>
 
-          <button type="submit" disabled={submitting}>
-            {submitting ? 'Logging in…' : 'Log in'}
-          </button>
+          <Button type="submit" block loading={submitting}>
+            Log in
+          </Button>
 
           <p className="auth-switch">
             Need a company account? <Link to="/pricing">Register</Link>

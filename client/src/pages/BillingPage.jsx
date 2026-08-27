@@ -2,12 +2,24 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { billingApi } from '../api/billing';
+import { StatusPill } from '../components/Badge';
+import { buttonClass } from '../components/Button';
 import ErrorBanner from '../components/ErrorBanner';
-import Spinner from '../components/Spinner';
 import Pagination from '../components/Pagination';
 import StatusBadge from '../components/StatusBadge';
+import TableSkeleton from '../components/TableSkeleton';
 import { IconArrowRight, IconCalendar, IconCreditCard, IconInbox, IconPlans } from '../components/icons';
 import { daysUntil, formatDate, formatDateTime, formatMoney, isSubscriptionActive } from '../utils/format';
+import { paymentStatusTone, subscriptionStatusTone } from '../utils/status';
+
+const SKELETON_COLUMNS = [
+  { width: '7rem' },
+  { width: '80%', className: 'identifier' },
+  { width: '80%', className: 'identifier' },
+  { width: '4.5rem', className: 'numeric' },
+  { width: '4.5rem' },
+  { width: '7rem' },
+];
 
 /**
  * Tenant-facing billing page — the Owner's own subscription + payment
@@ -23,6 +35,10 @@ import { daysUntil, formatDate, formatDateTime, formatMoney, isSubscriptionActiv
  * Route is wrapped in RoleRoute([TENANT_OWNER]) (App.jsx); the nav link is
  * only rendered for an owner (AppLayout.jsx). Both are UX only — the backend
  * rejects a TENANT_USER on GET /api/billing/payments regardless.
+ *
+ * Every date on this page is deliberately ABSOLUTE (never "3d ago"): billing
+ * is the one place where the exact moment is the information — see the date
+ * convention note in utils/format.js.
  */
 export default function BillingPage() {
   const { subscription: authSubscription, plan: authPlan } = useAuth();
@@ -74,12 +90,15 @@ export default function BillingPage() {
 
   const active = isSubscriptionActive(subscription);
   const daysLeft = daysUntil(subscription?.endDate);
+  // An expired/cancelled subscription is a real problem for the owner, so it
+  // gets the danger tone rather than the neutral "just switched off" one.
+  const statusTone = active ? 'success' : subscriptionStatusTone(subscription?.status);
 
   return (
     <div className="page">
       <div className="page-header">
         <h1>Billing</h1>
-        <Link to="/pricing" className="button-link">
+        <Link to="/pricing" className={buttonClass({ variant: active ? 'secondary' : 'primary' })}>
           {active ? 'Change plan' : 'Choose a plan'}
           <IconArrowRight size={16} strokeWidth={2} />
         </Link>
@@ -124,7 +143,12 @@ export default function BillingPage() {
           <div className="stat-tile-body">
             <p className="stat-tile-label">Status</p>
             <p className="stat-tile-value">
-              <StatusBadge active={active} activeLabel="Active" inactiveLabel={subscription?.status || 'Inactive'} />
+              <StatusBadge
+                active={active}
+                activeLabel="Active"
+                inactiveLabel={subscription?.status || 'Inactive'}
+                tone={statusTone}
+              />
             </p>
             <p className="stat-tile-sub">
               {active ? 'Your modules are unlocked' : 'Complete payment to unlock your modules'}
@@ -136,52 +160,51 @@ export default function BillingPage() {
       <h2 className="billing-section-heading">Payment history</h2>
 
       <ErrorBanner error={error} onRetry={loadPayments} />
-      {loading && <Spinner />}
 
-      {!loading && !error && (
+      {!error && (
         <>
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th className="nowrap">Date</th>
-                <th>Order ID</th>
-                <th>Payment ID</th>
-                <th className="nowrap">Amount</th>
-                <th className="nowrap">Status</th>
-                <th className="nowrap">Verified</th>
-              </tr>
-            </thead>
-            <tbody>
-              {payments.length === 0 && (
+          <div className="table-scroll">
+            <table className="data-table" aria-busy={loading}>
+              <thead>
                 <tr>
-                  <td colSpan={6} className="table-empty">
-                    <div className="table-empty-inner">
-                      <IconInbox size={26} />
-                      <p>No payments yet.</p>
-                    </div>
-                  </td>
+                  <th className="nowrap">Date</th>
+                  <th>Order ID</th>
+                  <th>Payment ID</th>
+                  <th className="nowrap numeric">Amount</th>
+                  <th className="nowrap">Status</th>
+                  <th className="nowrap">Verified</th>
                 </tr>
-              )}
-              {payments.map((p) => (
-                <tr key={p._id}>
-                  <td className="nowrap">{formatDateTime(p.createdAt)}</td>
-                  <td>{p.razorpayOrderId}</td>
-                  <td>{p.razorpayPaymentId || '—'}</td>
-                  <td className="nowrap numeric">{formatMoney(p.amount, p.currency)}</td>
-                  <td className="nowrap">
-                    <span
-                      className={`badge ${
-                        p.status === 'VERIFIED' ? 'badge-active' : p.status === 'FAILED' ? 'badge-inactive' : ''
-                      }`}
-                    >
-                      {p.status}
-                    </span>
-                  </td>
-                  <td className="nowrap">{formatDateTime(p.verifiedAt)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {loading && <TableSkeleton rows={4} columns={SKELETON_COLUMNS} />}
+
+                {!loading && payments.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="table-empty">
+                      <div className="table-empty-inner">
+                        <IconInbox size={26} />
+                        <p>No payments yet.</p>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+
+                {!loading &&
+                  payments.map((p) => (
+                    <tr key={p._id}>
+                      <td className="nowrap">{formatDateTime(p.createdAt)}</td>
+                      <td className="identifier">{p.razorpayOrderId}</td>
+                      <td className="identifier">{p.razorpayPaymentId || '—'}</td>
+                      <td className="nowrap numeric">{formatMoney(p.amount, p.currency)}</td>
+                      <td className="nowrap">
+                        <StatusPill value={p.status} tone={paymentStatusTone(p.status)} />
+                      </td>
+                      <td className="nowrap">{formatDateTime(p.verifiedAt)}</td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
 
           <Pagination pagination={pagination} onPageChange={setPage} />
         </>

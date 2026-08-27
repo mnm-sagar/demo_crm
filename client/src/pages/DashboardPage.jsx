@@ -3,9 +3,13 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { leadsApi } from '../api/leads';
 import { usersApi } from '../api/users';
+import Badge from '../components/Badge';
+import { buttonClass } from '../components/Button';
+import RelativeTime from '../components/RelativeTime';
 import Spinner from '../components/Spinner';
 import StatusBadge from '../components/StatusBadge';
 import { daysUntil, formatDate, formatMoney, hasFeature, hasPermission, isSubscriptionActive } from '../utils/format';
+import { leadStatusTone, statusLabel, subscriptionStatusTone, tenantStatusTone } from '../utils/status';
 import { FEATURES, LEAD_STATUS, PERMISSIONS, ROLES } from '../utils/constants';
 import {
   IconCheckCircle,
@@ -142,7 +146,7 @@ export default function DashboardPage() {
           </p>
         </div>
         {!active && isOwner && (
-          <Link to="/payment" className="button-link">
+          <Link to="/payment" className={buttonClass({ variant: 'primary' })}>
             <IconCreditCard size={16} />
             Complete payment
           </Link>
@@ -162,6 +166,10 @@ export default function DashboardPage() {
                 active={active}
                 activeLabel="Active"
                 inactiveLabel={subscription?.status === 'PENDING' ? 'Pending payment' : subscription?.status || 'None'}
+                // Awaiting payment is "warning", an expired subscription is
+                // "danger" — both are more informative than one flat grey
+                // (see utils/status.js).
+                tone={active ? 'success' : subscriptionStatusTone(subscription?.status)}
               />
             </p>
           </div>
@@ -218,7 +226,7 @@ export default function DashboardPage() {
             <div className="card">
               <div className="card-header-row">
                 <h2>Recent leads</h2>
-                <Link to="/leads" className="link-button">
+                <Link to="/leads" className={buttonClass({ variant: 'link' })}>
                   View all
                 </Link>
               </div>
@@ -239,8 +247,10 @@ export default function DashboardPage() {
                       <Link to={`/leads/${lead._id}`} className="recent-list-name">
                         {lead.name}
                       </Link>
-                      <span className="badge">{lead.status}</span>
-                      <span className="muted small recent-list-date">{formatDate(lead.createdAt)}</span>
+                      <Badge tone={leadStatusTone(lead.status)}>{statusLabel(lead.status)}</Badge>
+                      {/* "Recent leads" is precisely a recency list — the
+                          relative label is the point (utils/format.js). */}
+                      <RelativeTime value={lead.createdAt} className="muted small recent-list-date" />
                     </li>
                   ))}
                 </ul>
@@ -253,7 +263,7 @@ export default function DashboardPage() {
                     const pct = leadStats.sampleSize ? Math.round((count / leadStats.sampleSize) * 100) : 0;
                     return (
                       <div key={status} className="status-breakdown-row">
-                        <span className="status-breakdown-label">{status}</span>
+                        <span className="status-breakdown-label">{statusLabel(status)}</span>
                         <span className="status-breakdown-bar">
                           <span className="status-breakdown-bar-fill" style={{ width: `${pct}%` }} />
                         </span>
@@ -352,8 +362,18 @@ export default function DashboardPage() {
           <div className="card">
             <h2>Company</h2>
             <p>{tenant?.name || '—'}</p>
-            <p className="muted small">
-              <StatusBadge active={Boolean(tenant?.isActive)} /> · {tenant?.status?.replace('_', ' ') || '—'}
+            {/* Tenant.status is the more specific of the two signals
+                ("Active" / "Pending payment"), so it carries the badge on
+                its own — pairing it with the isActive boolean rendered
+                "Active Active" side by side. The boolean only earns its own
+                badge when it DISAGREES, i.e. an admin-deactivated tenant. */}
+            <p className="badge-group">
+              {tenant?.status ? (
+                <Badge tone={tenantStatusTone(tenant.status)}>{statusLabel(tenant.status)}</Badge>
+              ) : (
+                <StatusBadge active={Boolean(tenant?.isActive)} />
+              )}
+              {tenant && !tenant.isActive && <Badge tone="danger">Deactivated</Badge>}
             </p>
           </div>
         </div>

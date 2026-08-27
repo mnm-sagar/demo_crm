@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { plansApi } from '../api/plans';
 import PricingCard from '../components/PricingCard';
+import { buttonClass } from '../components/Button';
 import Spinner from '../components/Spinner';
 import ErrorBanner from '../components/ErrorBanner';
 import { IconArrowRight, IconCreditCard, IconLogoMark, IconShield, IconLeads, IconTeam } from '../components/icons';
@@ -66,7 +67,7 @@ export default function HomePage() {
           <a href="#pricing">Pricing</a>
           <Link to="/login">Login</Link>
         </nav>
-        <Link to="/pricing" className="button-link marketing-header-cta">
+        <Link to="/pricing" className={`${buttonClass({ variant: 'primary' })} marketing-header-cta`}>
           Get started
         </Link>
       </header>
@@ -78,7 +79,7 @@ export default function HomePage() {
           plans, and real payment verification — leads, teams, and billing in one focused product.
         </p>
         <div className="marketing-hero-actions">
-          <Link to="/pricing" className="button-link marketing-hero-cta">
+          <Link to="/pricing" className={`${buttonClass({ variant: 'primary' })} marketing-hero-cta`}>
             Get started
             <IconArrowRight size={16} strokeWidth={2} />
           </Link>

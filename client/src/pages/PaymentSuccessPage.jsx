@@ -1,7 +1,8 @@
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import OnboardingLayout from '../layouts/OnboardingLayout';
-import { IconCheckCircle } from '../components/icons';
+import Button from '../components/Button';
+import { IconArrowRight, IconCheckCircle } from '../components/icons';
 import { formatDate, formatMoney, isSubscriptionActive } from '../utils/format';
 
 /**
@@ -45,9 +46,10 @@ export default function PaymentSuccessPage() {
           </div>
         </dl>
 
-        <button type="button" onClick={() => navigate('/dashboard')}>
+        <Button block onClick={() => navigate('/dashboard')}>
           Go to Dashboard
-        </button>
+          <IconArrowRight size={16} strokeWidth={2} />
+        </Button>
       </div>
     </OnboardingLayout>
   );

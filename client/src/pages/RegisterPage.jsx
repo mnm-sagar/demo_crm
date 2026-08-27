@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import OnboardingLayout from '../layouts/OnboardingLayout';
+import Button, { buttonClass } from '../components/Button';
 import ErrorBanner from '../components/ErrorBanner';
+import RequiredMark from '../components/RequiredMark';
 import { formatMoney } from '../utils/format';
 
 /**
@@ -59,7 +61,7 @@ export default function RegisterPage() {
             <span className="muted">
               {formatMoney(selectedPlan.price, selectedPlan.currency)} / {selectedPlan.validityDays} days
             </span>
-            <Link to="/pricing" className="link-button">
+            <Link to="/pricing" className={buttonClass({ variant: 'link' })}>
               Change
             </Link>
           </div>
@@ -68,22 +70,41 @@ export default function RegisterPage() {
         <ErrorBanner error={error} />
 
         <label>
-          Company name
+          <span>
+            Company name
+            <RequiredMark />
+          </span>
           <input name="companyName" required value={form.companyName} onChange={handleChange} autoFocus />
         </label>
 
         <label>
-          Your name
-          <input name="ownerName" required value={form.ownerName} onChange={handleChange} />
+          <span>
+            Your name
+            <RequiredMark />
+          </span>
+          <input name="ownerName" required value={form.ownerName} onChange={handleChange} autoComplete="name" />
         </label>
 
         <label>
-          Your email
-          <input type="email" name="ownerEmail" required value={form.ownerEmail} onChange={handleChange} />
+          <span>
+            Your email
+            <RequiredMark />
+          </span>
+          <input
+            type="email"
+            name="ownerEmail"
+            required
+            value={form.ownerEmail}
+            onChange={handleChange}
+            autoComplete="email"
+          />
         </label>
 
         <label>
-          Password
+          <span>
+            Password
+            <RequiredMark />
+          </span>
           <input
             type="password"
             name="password"
@@ -91,12 +112,17 @@ export default function RegisterPage() {
             minLength={8}
             value={form.password}
             onChange={handleChange}
+            autoComplete="new-password"
+            aria-describedby="register-password-hint"
           />
+          <span className="field-hint" id="register-password-hint">
+            At least 8 characters.
+          </span>
         </label>
 
-        <button type="submit" disabled={submitting}>
-          {submitting ? 'Creating account…' : 'Continue to payment'}
-        </button>
+        <Button type="submit" block loading={submitting}>
+          Continue to payment
+        </Button>
 
         <p className="auth-switch">
           Already have an account? <Link to="/login">Log in</Link>

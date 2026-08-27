@@ -1,14 +1,19 @@
 import { useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import { leadsApi } from '../../api/leads';
+import Button from '../../components/Button';
 import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
+import RequiredMark from '../../components/RequiredMark';
+import { useToast } from '../../hooks/useToast';
 import { LEAD_STATUS } from '../../utils/constants';
+import { statusLabel } from '../../utils/status';
 
 const emptyForm = { name: '', email: '', phone: '', company: '', source: '', status: 'NEW', notes: '' };
 
 export default function LeadNewPage() {
   const navigate = useNavigate();
+  const toast = useToast();
   const { refreshLeads } = useOutletContext() ?? {};
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState(null);
@@ -35,8 +40,12 @@ export default function LeadNewPage() {
       }
       await leadsApi.create(payload);
       refreshLeads?.();
+      // Confirmation outlives the drawer closing and the route change — the
+      // toast stack is mounted above the router (main.jsx).
+      toast.success(`Lead "${payload.name}" created`);
       navigate('/leads', { replace: true });
     } catch (err) {
+      // Stays inline: this is a form error the user has to read and fix.
       setError(err);
     } finally {
       setSubmitting(false);
@@ -44,13 +53,16 @@ export default function LeadNewPage() {
   }
 
   return (
-    <Drawer title="New Lead" onClose={handleClose}>
+    <Drawer title="New Lead" subtitle="Add a lead to your pipeline" onClose={handleClose}>
       <form className="form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
 
         <label>
-          Name *
-          <input name="name" required value={form.name} onChange={handleChange} />
+          <span>
+            Name
+            <RequiredMark />
+          </span>
+          <input name="name" required value={form.name} onChange={handleChange} autoFocus />
         </label>
         <label>
           Email
@@ -73,7 +85,7 @@ export default function LeadNewPage() {
           <select name="status" value={form.status} onChange={handleChange}>
             {LEAD_STATUS.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {statusLabel(s)}
               </option>
             ))}
           </select>
@@ -84,12 +96,12 @@ export default function LeadNewPage() {
         </label>
 
         <div className="form-actions">
-          <button type="submit" disabled={submitting}>
-            {submitting ? 'Creating…' : 'Create Lead'}
-          </button>
-          <button type="button" className="secondary" onClick={handleClose}>
+          <Button type="submit" loading={submitting}>
+            Create Lead
+          </Button>
+          <Button type="button" variant="secondary" onClick={handleClose} disabled={submitting}>
             Cancel
-          </button>
+          </Button>
         </div>
       </form>
     </Drawer>

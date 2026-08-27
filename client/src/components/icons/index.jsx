@@ -205,6 +205,76 @@ export function IconX(props) {
   );
 }
 
+// ── Feedback / status icons (toasts, confirm dialog) ─────────────────────
+export function IconAlertTriangle(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 4.25 21 19.5H3Z" />
+      <path d="M12 10v4" />
+      <path d="M12 16.75h.01" />
+    </Icon>
+  );
+}
+
+export function IconAlertCircle(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="8.75" />
+      <path d="M12 7.75v4.75" />
+      <path d="M12 16.25h.01" />
+    </Icon>
+  );
+}
+
+export function IconInfo(props) {
+  return (
+    <Icon {...props}>
+      <circle cx="12" cy="12" r="8.75" />
+      <path d="M12 11.25v5" />
+      <path d="M12 7.75h.01" />
+    </Icon>
+  );
+}
+
+// ── Table row actions ────────────────────────────────────────────────────
+// Icon-only controls; every call site pairs these with aria-label + title.
+export function IconPencil(props) {
+  return (
+    <Icon {...props}>
+      <path d="M4.5 19.5h3.25L18.5 8.75a2.3 2.3 0 0 0-3.25-3.25L4.5 16.25Z" />
+      <path d="m14.25 6.5 3.25 3.25" />
+    </Icon>
+  );
+}
+
+export function IconTrash(props) {
+  return (
+    <Icon {...props}>
+      <path d="M4.75 6.75h14.5" />
+      <path d="M9.5 6.75V5.5a1.25 1.25 0 0 1 1.25-1.25h2.5A1.25 1.25 0 0 1 14.5 5.5v1.25" />
+      <path d="M6.75 6.75 7.5 19a1.25 1.25 0 0 0 1.25 1.15h6.5A1.25 1.25 0 0 0 16.5 19l.75-12.25" />
+      <path d="M10.5 10.5v6M13.5 10.5v6" />
+    </Icon>
+  );
+}
+
+export function IconPower(props) {
+  return (
+    <Icon {...props}>
+      <path d="M12 3.75v7.5" />
+      <path d="M17.25 6.4a7.25 7.25 0 1 1-10.5 0" />
+    </Icon>
+  );
+}
+
+export function IconChevronRight(props) {
+  return (
+    <Icon {...props}>
+      <path d="m9 6 6 6-6 6" />
+    </Icon>
+  );
+}
+
 // Subscription expiry tile (Dashboard Part A).
 export function IconCalendar(props) {
   return (

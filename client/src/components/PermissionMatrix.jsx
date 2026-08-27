@@ -40,17 +40,19 @@ export default function PermissionMatrix({ value = [], onChange, plan, disabled 
               {group.label}
               {!inPlan && <span className="muted small"> · not in your plan</span>}
             </p>
-            {group.permissions.map((permission) => (
-              <label key={permission} className="checkbox-option">
-                <input
-                  type="checkbox"
-                  checked={value.includes(permission)}
-                  disabled={disabled || !inPlan}
-                  onChange={(e) => toggle(permission, e.target.checked)}
-                />
-                {permissionLabel(permission)}
-              </label>
-            ))}
+            <div className="permission-group-options">
+              {group.permissions.map((permission) => (
+                <label key={permission} className="checkbox-option">
+                  <input
+                    type="checkbox"
+                    checked={value.includes(permission)}
+                    disabled={disabled || !inPlan}
+                    onChange={(e) => toggle(permission, e.target.checked)}
+                  />
+                  <span>{permissionLabel(permission)}</span>
+                </label>
+              ))}
+            </div>
           </div>
         );
       })}
