@@ -653,6 +653,24 @@ button.danger:hover:not(:disabled) {
 .onboarding-topbar-link:hover {
   color: var(--color-primary);
 }
+.onboarding-topbar-user {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.onboarding-topbar-email {
+  font-size: 0.85rem;
+  color: var(--color-muted);
+}
+.onboarding-topbar-logout {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
 
 .onboarding-steps {
   list-style: none;
@@ -727,6 +745,90 @@ button.danger:hover:not(:disabled) {
   display: block;
   max-width: 980px;
   margin: 0 auto;
+}
+
+/* Payment step */
+.payment-card {
+  max-width: 440px;
+  text-align: left;
+}
+.payment-card-icon {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  margin-bottom: var(--space-4);
+}
+.payment-card h1 {
+  font-size: 1.35rem;
+  margin-bottom: var(--space-1);
+}
+.payment-card-subtitle {
+  margin: 0 0 var(--space-5);
+  font-size: 0.92rem;
+}
+.payment-summary {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-4);
+  margin-bottom: var(--space-5);
+  background: var(--color-surface-alt);
+}
+.payment-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9rem;
+  padding: var(--space-2) 0;
+  color: var(--color-text-secondary);
+}
+.payment-summary-row strong {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.payment-summary-total {
+  border-top: 1px solid var(--color-border);
+  margin-top: var(--space-1);
+  padding-top: var(--space-3);
+  font-size: 1rem;
+}
+.payment-summary-total strong {
+  font-size: 1.2rem;
+  color: var(--color-primary-dark);
+}
+.payment-card button[type='button'] {
+  width: 100%;
+}
+.payment-trust-list {
+  list-style: none;
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+}
+.payment-trust-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+}
+.payment-trust-list svg {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  color: var(--color-success);
+}
+.payment-test-hint {
+  margin-top: var(--space-4);
+  margin-bottom: 0;
 }
 
 .pricing-intro {

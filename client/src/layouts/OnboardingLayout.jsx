@@ -1,14 +1,28 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import OnboardingSteps from '../components/OnboardingSteps';
-import { IconLogoMark } from '../components/icons';
+import { IconLogoMark, IconLogout } from '../components/icons';
+import { useAuth } from '../hooks/useAuth';
 
 /**
  * Shared chrome for the sign-up wizard (/pricing → /register → /payment →
  * /payment/success) — a slim brand bar plus the step indicator, so the four
  * pages read as one flow rather than four unrelated screens
  * (CLAUDE.md Part A #5).
+ *
+ * /pricing and /register are reachable while logged out, but /payment and
+ * /payment/success are protected routes — a "Log in" link there is wrong
+ * (you're already logged in to be on the page at all) and confusing. Show
+ * the right control for whichever is actually true.
  */
 export default function OnboardingLayout({ step, wide, children }) {
+  const { isAuthenticated, user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  async function handleLogout() {
+    await logout();
+    navigate('/login', { replace: true });
+  }
+
   return (
     <div className="onboarding-page">
       <header className="onboarding-topbar">
@@ -16,9 +30,19 @@ export default function OnboardingLayout({ step, wide, children }) {
           <IconLogoMark size={22} />
           <span>Warrgyizmorsch</span>
         </Link>
-        <Link to="/login" className="onboarding-topbar-link">
-          Log in
-        </Link>
+        {isAuthenticated ? (
+          <div className="onboarding-topbar-user">
+            <span className="onboarding-topbar-email">{user?.email}</span>
+            <button type="button" className="onboarding-topbar-link onboarding-topbar-logout" onClick={handleLogout}>
+              <IconLogout size={15} />
+              Log out
+            </button>
+          </div>
+        ) : (
+          <Link to="/login" className="onboarding-topbar-link">
+            Log in
+          </Link>
+        )}
       </header>
 
       <OnboardingSteps current={step} />

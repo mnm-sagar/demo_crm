@@ -6,8 +6,15 @@ import { loadRazorpayCheckout } from '../utils/loadRazorpay';
 import OnboardingLayout from '../layouts/OnboardingLayout';
 import ErrorBanner from '../components/ErrorBanner';
 import Spinner from '../components/Spinner';
+import { IconCheck, IconCreditCard } from '../components/icons';
 import { formatMoney, isSubscriptionActive } from '../utils/format';
 import { ROLES } from '../utils/constants';
+
+const TRUST_POINTS = [
+  'The amount is fixed server-side from your plan — never something the browser can change.',
+  "Your subscription only activates after Razorpay's signature is verified on our backend.",
+  'Test Mode — this is a simulated payment, no real money moves.',
+];
 
 /**
  * Razorpay Test Mode checkout. The backend never trusts this page's idea of
@@ -68,8 +75,11 @@ export default function PaymentPage() {
         // methods at all. Prefilling a validly-formatted Test Mode number
         // here lets it skip straight past that step (the field stays
         // editable — this isn't collected anywhere in our own signup form,
-        // there's nothing real to prefill it with).
-        prefill: { name: user?.name, email: user?.email, contact: '9876543210' },
+        // there's nothing real to prefill it with). Deliberately NOT
+        // 9876543210 — that exact sequential placeholder gets rejected by
+        // this Razorpay account's checkout as an invalid number; a
+        // less-patterned number passes.
+        prefill: { name: user?.name, email: user?.email, contact: '9123456789' },
         theme: { color: '#5b34d6' },
         handler: async (response) => {
           setVerifying(true);
@@ -104,16 +114,30 @@ export default function PaymentPage() {
 
   return (
     <OnboardingLayout step="payment">
-      <div className="auth-card">
-        <h1>Complete payment</h1>
+      <div className="auth-card payment-card">
+        <div className="payment-card-icon">
+          <IconCreditCard size={26} strokeWidth={1.5} />
+        </div>
+        <h1>Complete your payment</h1>
+        <p className="muted payment-card-subtitle">
+          {plan ? `You're one step away from activating ${plan.name}.` : 'Loading your plan…'}
+        </p>
 
-        {plan ? (
-          <p className="payment-plan-summary">
-            Plan: <strong>{plan.name}</strong> — {formatMoney(plan.price, plan.currency)} for {plan.validityDays}{' '}
-            days
-          </p>
-        ) : (
-          <p>Loading plan details…</p>
+        {plan && (
+          <div className="payment-summary">
+            <div className="payment-summary-row">
+              <span>Plan</span>
+              <strong>{plan.name}</strong>
+            </div>
+            <div className="payment-summary-row">
+              <span>Billing cycle</span>
+              <strong>{plan.validityDays} days</strong>
+            </div>
+            <div className="payment-summary-row payment-summary-total">
+              <span>Total</span>
+              <strong>{formatMoney(plan.price, plan.currency)}</strong>
+            </div>
+          </div>
         )}
 
         <ErrorBanner error={error} />
@@ -128,7 +152,7 @@ export default function PaymentPage() {
               </button>
             ) : (
               <>
-                <p className="muted">
+                <p className="muted small">
                   A payment order hasn't been created yet (billing may have been briefly unavailable during
                   registration).
                 </p>
@@ -140,8 +164,17 @@ export default function PaymentPage() {
           </>
         )}
 
-        <p className="muted small">
-          Test Mode — use card 4111 1111 1111 1111, any future expiry, any CVV.
+        <ul className="payment-trust-list">
+          {TRUST_POINTS.map((point) => (
+            <li key={point}>
+              <IconCheck size={13} strokeWidth={2.25} />
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+
+        <p className="muted small payment-test-hint">
+          Test Mode (India) — card 4012 8888 8888 1881, any future expiry, any CVV.
         </p>
       </div>
     </OnboardingLayout>
