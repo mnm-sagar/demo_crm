@@ -253,7 +253,7 @@ export default function PaymentPage() {
         </ul>
 
         <p className="muted small payment-test-hint">
-          Test Mode (India) — card 4012 8888 8888 1881, any future expiry, any CVV.
+          Test Mode (India) — card 4100 2800 0000 1007, any future expiry, any CVV.
         </p>
 
         {/* Without this a plan change is a dead end: the onboarding chrome has

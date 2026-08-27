@@ -147,7 +147,7 @@ steps below are how to walk through them in the browser.
 
 1. `/register` → fill in a new company/owner → choose **Lead Management (₹499)**.
 2. On `/payment`, complete Razorpay Test Mode checkout — card
-   `4111 1111 1111 1111`, any future expiry, any CVV. This is a real
+   `4100 2800 0000 1007`, any future expiry, any CVV. This is a real
    Checkout.js flow; the backend independently re-verifies the HMAC
    signature before activating anything (never trusts "success" from the
    frontend alone).

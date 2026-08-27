@@ -254,7 +254,7 @@ No new limitations were found in this pass beyond what's already stated above (s
 Prerequisites: `cd server && node src/server.js` (or already running on `:5050`), `cd client && npm run dev` (`:5173`), `cd server && npm run seed` once.
 
 1. Open `http://localhost:5173/register`. Fill in a new company/owner, pick **Lead Management (₹499)**. Submit.
-2. On the payment screen, complete the Razorpay Test Mode checkout (use Razorpay's documented test card, e.g. `4111 1111 1111 1111`, any future expiry/CVV) — this exercises the real frontend Checkout.js flow feeding real `razorpay_order_id/payment_id/signature` into `POST /api/billing/verify`, as opposed to this QA pass's direct backend HMAC computation (both are legitimate; the UI path is closer to what an interviewer will actually click).
+2. On the payment screen, complete the Razorpay Test Mode checkout (use Razorpay's documented test card, e.g. `4100 2800 0000 1007`, any future expiry/CVV) — this exercises the real frontend Checkout.js flow feeding real `razorpay_order_id/payment_id/signature` into `POST /api/billing/verify`, as opposed to this QA pass's direct backend HMAC computation (both are legitimate; the UI path is closer to what an interviewer will actually click).
 3. Land on `/dashboard` — confirm plan, tenant, expiry shown.
 4. Go to `/leads` — create a lead, search it, filter, paginate (create ≥3 to see pagination), change its status, assign it (to yourself, the owner), edit it, delete one.
 5. Try navigating to `/users` — confirm the UI hides/locks it; then, to make the point to an interviewer, open devtools/curl and call `GET /api/users` directly with the same session's token — show the raw `403 FEATURE_NOT_AVAILABLE`.
