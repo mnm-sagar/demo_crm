@@ -6,7 +6,7 @@ import OnboardingLayout from '../layouts/OnboardingLayout';
 import PricingCard from '../components/PricingCard';
 import ErrorBanner from '../components/ErrorBanner';
 import Spinner from '../components/Spinner';
-import { hasFeature } from '../utils/format';
+import { hasFeature, isSubscriptionActive } from '../utils/format';
 import { FEATURES, ROLES } from '../utils/constants';
 
 /**
@@ -29,7 +29,7 @@ import { FEATURES, ROLES } from '../utils/constants';
  */
 export default function PricingPage() {
   const navigate = useNavigate();
-  const { isAuthenticated, user, plan: currentPlan } = useAuth();
+  const { isAuthenticated, user, plan: currentPlan, subscription } = useAuth();
   const [plans, setPlans] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -59,12 +59,27 @@ export default function PricingPage() {
   // that page states plainly that only the owner can manage billing, which is
   // a better answer than a registration form. The backend rejects them either
   // way (create-order is TENANT_OWNER-only).
+
+  const isCurrentPlan = (plan) => plan._id === currentPlan?._id;
+  // Not "does a subscription row exist" — it must be ACTIVE and unexpired.
+  // The same check the dashboard and route guards use.
+  const currentPlanIsActive = isSubscriptionActive(subscription);
+
+  // Paying again for a plan that is already active buys nothing the tenant
+  // does not already have, so that tile is state, not an offer. The moment
+  // it lapses — expired, cancelled, or never paid for — the same tile turns
+  // into a real renewal action.
+  const isUnavailable = (plan) => isTenantMember && isCurrentPlan(plan) && currentPlanIsActive;
+
   function ctaFor(plan) {
     if (!isTenantMember) return 'Choose this plan';
-    // Re-buying the current plan is a renewal, not a mistake — it extends
-    // validity by another `validityDays`. Label it honestly instead of
-    // disabling the button.
-    return plan._id === currentPlan?._id ? 'Renew this plan' : 'Switch to this plan';
+    if (!isCurrentPlan(plan)) return 'Switch to this plan';
+    if (currentPlanIsActive) return 'Current plan';
+    // Not active, but for two different reasons. A tenant that never
+    // completed onboarding has a PENDING subscription and has nothing to
+    // "renew" — they are still finishing the first payment. Anything else
+    // (EXPIRED, CANCELLED) genuinely is a renewal.
+    return subscription?.status === 'PENDING' ? 'Complete payment' : 'Renew this plan';
   }
 
   return (
@@ -97,6 +112,7 @@ export default function PricingPage() {
               highlight={hasFeature(plan, FEATURES.USER_MANAGEMENT)}
               onSelect={handleSelect}
               ctaLabel={ctaFor(plan)}
+              disabled={isUnavailable(plan)}
             />
           ))}
         </div>

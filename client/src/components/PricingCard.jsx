@@ -7,7 +7,7 @@ import { featureLabel, formatMoney } from '../utils/format';
  * (sourced from GET /api/plans, the DB-backed source of truth) — never
  * hardcoded here (CLAUDE.md §1 Plans / Part C).
  */
-export default function PricingCard({ plan, highlight, onSelect, ctaLabel = 'Choose this plan' }) {
+export default function PricingCard({ plan, highlight, onSelect, ctaLabel = 'Choose this plan', disabled = false }) {
   return (
     <div className={highlight ? 'pricing-card pricing-card-highlight' : 'pricing-card'}>
       {highlight && <span className="pricing-card-badge">Most popular</span>}
@@ -26,8 +26,12 @@ export default function PricingCard({ plan, highlight, onSelect, ctaLabel = 'Cho
       </ul>
       {onSelect && (
         <Button
-          variant={highlight ? 'primary' : 'secondary'}
+          // A disabled tile is showing state, not offering an action — the
+          // filled "most popular" treatment would read as the primary thing
+          // to click on the page.
+          variant={highlight && !disabled ? 'primary' : 'secondary'}
           block
+          disabled={disabled}
           onClick={() => onSelect(plan)}
           // The grid can hold several plans with identical CTA text — name
           // the plan so each button has a distinct accessible name.

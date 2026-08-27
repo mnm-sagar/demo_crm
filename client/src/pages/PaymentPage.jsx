@@ -58,14 +58,22 @@ export default function PaymentPage() {
   const [verifying, setVerifying] = useState(false);
   const [error, setError] = useState(null);
 
+  // Re-buying the plan the tenant is already actively subscribed to. /pricing
+  // disables that tile, so this is only reachable by a stale link or the back
+  // button after a completed payment — both of which would otherwise land on
+  // a "pay again" screen for something already paid for.
+  const isRenewal = isPlanChange && String(targetPlan?._id) === String(plan?._id);
+
   useEffect(() => {
-    // Onboarding only. On the change-plan path the caller HAS an active
-    // subscription by definition — bouncing them to the dashboard here is
-    // exactly what made an upgrade impossible to reach.
-    if (!isPlanChange && isSubscriptionActive(subscription)) {
+    // A genuine plan CHANGE must not be bounced: the caller has an active
+    // subscription by definition, and bouncing on that alone is exactly what
+    // made an upgrade impossible to reach. Everything else — finishing
+    // onboarding, or re-selecting the still-active current plan — has nothing
+    // left to pay for.
+    if (isSubscriptionActive(subscription) && (!isPlanChange || isRenewal)) {
       navigate('/dashboard', { replace: true });
     }
-  }, [isPlanChange, subscription, navigate]);
+  }, [isPlanChange, isRenewal, subscription, navigate]);
 
   // Arriving from /pricing, create the order straight away so the page opens
   // on a "Pay ₹x" button rather than making the user click "create order"
@@ -163,7 +171,6 @@ export default function PaymentPage() {
     }
   }
 
-  const isRenewal = isPlanChange && targetPlan?._id === plan?._id;
 
   return (
     <OnboardingLayout step={isPlanChange ? null : 'payment'}>
