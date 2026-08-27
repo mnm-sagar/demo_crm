@@ -3,6 +3,7 @@ import { adminApi } from '../../api/admin';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import StatusBadge from '../../components/StatusBadge';
+import { IconInbox } from '../../components/icons';
 import { formatMoney } from '../../utils/format';
 import { FEATURES } from '../../utils/constants';
 
@@ -192,14 +193,24 @@ export default function AdminPlansPage() {
           <thead>
             <tr>
               <th>Name</th>
-              <th>Price</th>
-              <th>Validity</th>
+              <th className="nowrap">Price</th>
+              <th className="nowrap">Validity</th>
               <th>Features</th>
-              <th>Status</th>
-              <th>Actions</th>
+              <th className="nowrap">Status</th>
+              <th className="nowrap">Actions</th>
             </tr>
           </thead>
           <tbody>
+            {plans.length === 0 && (
+              <tr>
+                <td colSpan={6} className="table-empty">
+                  <div className="table-empty-inner">
+                    <IconInbox size={26} />
+                    <p>No plans yet — create one above.</p>
+                  </div>
+                </td>
+              </tr>
+            )}
             {plans.map((plan) =>
               editingId === plan._id ? (
                 <tr key={plan._id}>
@@ -243,13 +254,13 @@ export default function AdminPlansPage() {
               ) : (
                 <tr key={plan._id}>
                   <td>{plan.name}</td>
-                  <td>{formatMoney(plan.price, plan.currency)}</td>
-                  <td>{plan.validityDays} days</td>
+                  <td className="nowrap numeric">{formatMoney(plan.price, plan.currency)}</td>
+                  <td className="nowrap">{plan.validityDays} days</td>
                   <td>{plan.features.join(', ') || '—'}</td>
-                  <td>
+                  <td className="nowrap">
                     <StatusBadge active={plan.isActive} />
                   </td>
-                  <td>
+                  <td className="nowrap">
                     <div className="row-actions">
                       <button type="button" className="link-button" onClick={() => startEdit(plan)}>
                         Edit

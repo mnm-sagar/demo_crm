@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useOutletContext } from 'react-router-dom';
 import { leadsApi } from '../../api/leads';
+import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import { LEAD_STATUS } from '../../utils/constants';
 
@@ -8,9 +9,14 @@ const emptyForm = { name: '', email: '', phone: '', company: '', source: '', sta
 
 export default function LeadNewPage() {
   const navigate = useNavigate();
+  const { refreshLeads } = useOutletContext() ?? {};
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+
+  function handleClose() {
+    navigate('/leads');
+  }
 
   function handleChange(e) {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -27,8 +33,9 @@ export default function LeadNewPage() {
       for (const key of ['email', 'phone', 'company', 'source', 'notes']) {
         if (!payload[key]) delete payload[key];
       }
-      const data = await leadsApi.create(payload);
-      navigate(`/leads/${data.lead._id}`, { replace: true });
+      await leadsApi.create(payload);
+      refreshLeads?.();
+      navigate('/leads', { replace: true });
     } catch (err) {
       setError(err);
     } finally {
@@ -37,9 +44,8 @@ export default function LeadNewPage() {
   }
 
   return (
-    <div className="page-narrow">
-      <h1>New Lead</h1>
-      <form className="card form" onSubmit={handleSubmit}>
+    <Drawer title="New Lead" onClose={handleClose}>
+      <form className="form" onSubmit={handleSubmit}>
         <ErrorBanner error={error} />
 
         <label>
@@ -81,11 +87,11 @@ export default function LeadNewPage() {
           <button type="submit" disabled={submitting}>
             {submitting ? 'Creating…' : 'Create Lead'}
           </button>
-          <button type="button" className="secondary" onClick={() => navigate('/leads')}>
+          <button type="button" className="secondary" onClick={handleClose}>
             Cancel
           </button>
         </div>
       </form>
-    </div>
+    </Drawer>
   );
 }

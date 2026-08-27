@@ -36,6 +36,19 @@ export function featureLabel(feature) {
     .join(' ');
 }
 
+// Whole days between now and `value` (negative once past). Display-only —
+// used for the dashboard's "expires in N days" countdown, never for any
+// activation/gating decision (isSubscriptionActive above, backed by the
+// server-derived subscription record, remains the only source of truth
+// for whether a subscription is actually usable).
+export function daysUntil(value) {
+  if (!value) return null;
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return null;
+  const msPerDay = 1000 * 60 * 60 * 24;
+  return Math.ceil((d.getTime() - Date.now()) / msPerDay);
+}
+
 export function isSubscriptionActive(subscription) {
   if (!subscription) return false;
   if (subscription.status !== 'ACTIVE') return false;

@@ -2,101 +2,351 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { leadsApi } from '../api/leads';
-import { formatDate, formatMoney, hasFeature, isSubscriptionActive } from '../utils/format';
-import { FEATURES, ROLES } from '../utils/constants';
-import { IconCheckCircle, IconLock, IconLeads } from '../components/icons';
+import { usersApi } from '../api/users';
+import Spinner from '../components/Spinner';
+import StatusBadge from '../components/StatusBadge';
+import { daysUntil, formatDate, formatMoney, hasFeature, isSubscriptionActive } from '../utils/format';
+import { FEATURES, LEAD_STATUS, ROLES } from '../utils/constants';
+import {
+  IconCheckCircle,
+  IconLock,
+  IconLeads,
+  IconUsers,
+  IconPlans,
+  IconCalendar,
+  IconCreditCard,
+  IconArrowRight,
+} from '../components/icons';
 
-// CLAUDE.md §11: "Do not spend excessive time building analytics." — this
-// is deliberately just a count via GET /api/leads?limit=1, not a real
-// analytics endpoint.
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+// CLAUDE.md §11: "Do not spend excessive time building analytics." Every
+// number here still comes from data the app already fetches elsewhere
+// (GET /api/leads, GET /api/users) via the same leadsApi/usersApi used by
+// the list pages — nothing new on the backend, and each block below only
+// ever fires when the tenant's active plan actually includes that module
+// (see canSeeLeads/canSeeUsers), so a locked module never triggers a
+// request it isn't entitled to.
+//
+// Deliberately ONE call per module instead of N+1: `limit: 100` gives us
+// pagination.total (the true, uncapped count) *and* up to 100 of the most
+// recent records (server sorts by createdAt desc — see
+// leads.controller.js) in a single round trip, which covers the "recent
+// leads" preview, the per-status breakdown, and the users active/total
+// split all at once. At demo scale (well under 100 records) the breakdown
+// is exact; if a tenant ever has more than 100 leads the breakdown footnote
+// says so rather than silently misrepresenting it.
 export default function DashboardPage() {
   const { user, tenant, subscription, plan } = useAuth();
-  const [leadCount, setLeadCount] = useState(null);
+
+  const [leadStats, setLeadStats] = useState(undefined); // undefined = loading, null = error
+  const [userStats, setUserStats] = useState(undefined);
 
   const active = isSubscriptionActive(subscription);
-  // plan.features reflects what the plan grants once active — GET /me
-  // still returns it while PENDING/EXPIRED, so module availability here
-  // also requires an active subscription (see routes/FeatureRoute.jsx).
-  const canSeeLeads = active && hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
-  const canSeeUsers = active && hasFeature(plan, FEATURES.USER_MANAGEMENT);
+  const isOwner = user?.role === ROLES.TENANT_OWNER;
+
+  // Mirrors AppLayout's nav-gating exactly (same primitives: isSubscriptionActive,
+  // hasFeature, ROLES) — Users additionally requires TENANT_OWNER server-side
+  // (RoleRoute + the backend's own role check), so a TENANT_USER on a Full CRM
+  // tenant must not be told this module is "available" to them.
+  const leadsIncludedInPlan = hasFeature(plan, FEATURES.LEAD_MANAGEMENT);
+  const usersIncludedInPlan = hasFeature(plan, FEATURES.USER_MANAGEMENT);
+  const canSeeLeads = active && leadsIncludedInPlan;
+  const canSeeUsers = active && usersIncludedInPlan && isOwner;
 
   useEffect(() => {
-    if (!canSeeLeads) return;
+    if (!canSeeLeads) {
+      setLeadStats(undefined);
+      return;
+    }
+    let cancelled = false;
     leadsApi
-      .list({ limit: 1 })
-      .then((data) => setLeadCount(data.pagination?.total ?? 0))
-      .catch(() => setLeadCount(null));
+      .list({ limit: 100 })
+      .then((data) => {
+        if (cancelled) return;
+        const leads = data.leads || [];
+        const byStatus = Object.fromEntries(LEAD_STATUS.map((s) => [s, 0]));
+        for (const lead of leads) {
+          if (byStatus[lead.status] !== undefined) byStatus[lead.status] += 1;
+        }
+        setLeadStats({
+          total: data.pagination?.total ?? leads.length,
+          sampleSize: leads.length,
+          recent: leads.slice(0, 5),
+          byStatus,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setLeadStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [canSeeLeads]);
+
+  useEffect(() => {
+    if (!canSeeUsers) {
+      setUserStats(undefined);
+      return;
+    }
+    let cancelled = false;
+    usersApi
+      .list({ limit: 100 })
+      .then((data) => {
+        if (cancelled) return;
+        const users = data.users || [];
+        setUserStats({
+          total: data.pagination?.total ?? users.length,
+          active: users.filter((u) => u.isActive).length,
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setUserStats(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canSeeUsers]);
+
+  const daysLeft = daysUntil(subscription?.endDate);
+  let expiryHeadline = '—';
+  let expirySub = plan ? `${formatMoney(plan.price, plan.currency)} / ${plan.validityDays} days` : 'No active plan';
+  if (subscription?.status === 'PENDING') {
+    expiryHeadline = 'Awaiting payment';
+  } else if (active && daysLeft !== null) {
+    expiryHeadline = daysLeft <= 0 ? 'Expires today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'} left`;
+    expirySub = `Renews/expires ${formatDate(subscription.endDate)}`;
+  } else if (subscription && !active) {
+    expiryHeadline = 'Expired';
+    expirySub = `Ended ${formatDate(subscription.endDate)}`;
+  }
 
   return (
     <div className="page">
-      <h1>Dashboard</h1>
-
-      <div className="dashboard-grid">
-        <div className="card">
-          <h2>Company</h2>
-          <p>{tenant?.name || '—'}</p>
-          <p className="muted small">Status: {tenant?.status || '—'}</p>
-        </div>
-
-        <div className="card">
-          <h2>You</h2>
-          <p>{user?.name}</p>
-          <p className="muted small">
-            {user?.email} · {user?.role?.replace('_', ' ')}
+      <div className="dashboard-header">
+        <div>
+          <h1>
+            {greeting()}, {user?.name?.split(' ')[0] || 'there'}
+          </h1>
+          <p className="dashboard-subtitle">
+            {tenant?.name || 'Your workspace'} · {user?.email}
+            <span className="role-tag">{user?.role?.replace('_', ' ')}</span>
           </p>
         </div>
+        {!active && isOwner && (
+          <Link to="/payment" className="button-link">
+            <IconCreditCard size={16} />
+            Complete payment
+          </Link>
+        )}
+      </div>
 
-        <div className="card">
-          <h2>Plan</h2>
-          <p>{plan?.name || 'No plan'}</p>
-          {plan && <p className="muted small">{formatMoney(plan.price, plan.currency)} / {plan.validityDays} days</p>}
-          <p className="muted small">
-            Subscription: {subscription?.status || '—'} {!active && subscription && '(inactive)'}
-          </p>
-          <p className="muted small">Expires: {formatDate(subscription?.endDate)}</p>
-          {!active && user?.role === ROLES.TENANT_OWNER && (
-            <Link to="/payment" className="link-button">
-              Complete payment
-            </Link>
-          )}
+      <div className="dashboard-stats">
+        <div className="stat-tile">
+          <span className="stat-tile-icon">
+            <IconPlans size={20} />
+          </span>
+          <div className="stat-tile-body">
+            <p className="stat-tile-label">Plan</p>
+            <p className="stat-tile-value">{plan?.name || 'No plan'}</p>
+            <p className="stat-tile-sub">
+              <StatusBadge
+                active={active}
+                activeLabel="Active"
+                inactiveLabel={subscription?.status === 'PENDING' ? 'Pending payment' : subscription?.status || 'None'}
+              />
+            </p>
+          </div>
         </div>
 
-        <div className="card">
-          <h2>Modules</h2>
-          <ul className="module-list">
-            <li>
-              <span>Lead Management</span>
-              {canSeeLeads ? (
-                <IconCheckCircle size={16} className="module-status-icon module-status-on" />
-              ) : (
-                <IconLock size={14} className="module-status-icon module-status-off" />
-              )}
-            </li>
-            <li>
-              <span>User Management</span>
-              {canSeeUsers ? (
-                <IconCheckCircle size={16} className="module-status-icon module-status-on" />
-              ) : (
-                <IconLock size={14} className="module-status-icon module-status-off" />
-              )}
-            </li>
-          </ul>
-          {!active && <p className="muted small">Modules unlock once your subscription is active.</p>}
+        <div className="stat-tile">
+          <span className="stat-tile-icon stat-tile-icon-expiry">
+            <IconCalendar size={20} />
+          </span>
+          <div className="stat-tile-body">
+            <p className="stat-tile-label">Subscription</p>
+            <p className="stat-tile-value">{expiryHeadline}</p>
+            <p className="stat-tile-sub">{expirySub}</p>
+          </div>
         </div>
 
         {canSeeLeads && (
-          <div className="card">
-            <h2>Leads</h2>
-            <p className="stat">
-              <IconLeads size={22} className="stat-icon" />
-              {leadCount ?? '—'}
-            </p>
-            <Link to="/leads" className="link-button">
-              View leads
-            </Link>
-          </div>
+          <Link to="/leads" className="stat-tile">
+            <span className="stat-tile-icon stat-tile-icon-leads">
+              <IconLeads size={20} />
+            </span>
+            <div className="stat-tile-body">
+              <p className="stat-tile-label">Leads</p>
+              <p className="stat-tile-value">{leadStats === undefined ? '—' : leadStats === null ? '—' : leadStats.total}</p>
+              <p className="stat-tile-sub">
+                View all leads <IconArrowRight size={11} />
+              </p>
+            </div>
+          </Link>
         )}
+
+        {canSeeUsers && (
+          <Link to="/users" className="stat-tile">
+            <span className="stat-tile-icon stat-tile-icon-users">
+              <IconUsers size={20} />
+            </span>
+            <div className="stat-tile-body">
+              <p className="stat-tile-label">Team</p>
+              <p className="stat-tile-value">
+                {userStats ? userStats.active : '—'}
+                {userStats && <span className="stat-tile-value-suffix">/ {userStats.total} active</span>}
+              </p>
+              <p className="stat-tile-sub">
+                Manage users <IconArrowRight size={11} />
+              </p>
+            </div>
+          </Link>
+        )}
+      </div>
+
+      <div className="dashboard-columns">
+        <div>
+          {canSeeLeads && (
+            <div className="card">
+              <div className="card-header-row">
+                <h2>Recent leads</h2>
+                <Link to="/leads" className="link-button">
+                  View all
+                </Link>
+              </div>
+
+              {leadStats === undefined && <Spinner label="Loading leads…" />}
+              {leadStats === null && <p className="muted small">Couldn't load lead data right now.</p>}
+
+              {leadStats && leadStats.recent.length === 0 && (
+                <p className="muted">
+                  No leads yet. <Link to="/leads/new">Create your first lead</Link>.
+                </p>
+              )}
+
+              {leadStats && leadStats.recent.length > 0 && (
+                <ul className="recent-list">
+                  {leadStats.recent.map((lead) => (
+                    <li key={lead._id}>
+                      <Link to={`/leads/${lead._id}`} className="recent-list-name">
+                        {lead.name}
+                      </Link>
+                      <span className="badge">{lead.status}</span>
+                      <span className="muted small recent-list-date">{formatDate(lead.createdAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {leadStats && leadStats.total > 0 && (
+                <div className="status-breakdown">
+                  {LEAD_STATUS.map((status) => {
+                    const count = leadStats.byStatus[status];
+                    const pct = leadStats.sampleSize ? Math.round((count / leadStats.sampleSize) * 100) : 0;
+                    return (
+                      <div key={status} className="status-breakdown-row">
+                        <span className="status-breakdown-label">{status}</span>
+                        <span className="status-breakdown-bar">
+                          <span className="status-breakdown-bar-fill" style={{ width: `${pct}%` }} />
+                        </span>
+                        <span className="status-breakdown-count">{count}</span>
+                      </div>
+                    );
+                  })}
+                  {leadStats.total > leadStats.sampleSize && (
+                    <p className="muted small">Breakdown based on the {leadStats.sampleSize} most recent leads.</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {!canSeeLeads && (
+            <div className="card">
+              <h2>Leads</h2>
+              {!active ? (
+                <p className="muted">
+                  Lead Management unlocks once your subscription is active.
+                  {isOwner && (
+                    <>
+                      {' '}
+                      <Link to="/payment">Complete payment →</Link>
+                    </>
+                  )}
+                </p>
+              ) : (
+                <p className="muted">
+                  Lead Management isn't included in your current plan.
+                  {isOwner && (
+                    <>
+                      {' '}
+                      <Link to="/pricing">View plans →</Link>
+                    </>
+                  )}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <div className="card">
+            <h2>Modules</h2>
+            <div className="module-row">
+              <span className={`module-row-icon ${canSeeLeads ? 'module-row-icon-on' : ''}`}>
+                {canSeeLeads ? <IconCheckCircle size={16} /> : <IconLock size={14} />}
+              </span>
+              <div className="module-row-body">
+                <p className="module-row-title">Lead Management</p>
+                <p className="module-row-hint">
+                  {!active
+                    ? 'Requires an active subscription'
+                    : leadsIncludedInPlan
+                      ? 'Included in your plan'
+                      : isOwner
+                        ? <>
+                            Not in your plan · <Link to="/pricing">Upgrade</Link>
+                          </>
+                        : 'Not included in your plan'}
+                </p>
+              </div>
+            </div>
+            <div className="module-row">
+              <span className={`module-row-icon ${canSeeUsers ? 'module-row-icon-on' : ''}`}>
+                {canSeeUsers ? <IconCheckCircle size={16} /> : <IconLock size={14} />}
+              </span>
+              <div className="module-row-body">
+                <p className="module-row-title">User Management</p>
+                <p className="module-row-hint">
+                  {!active
+                    ? 'Requires an active subscription'
+                    : !usersIncludedInPlan
+                      ? isOwner
+                        ? <>
+                            Requires Full CRM · <Link to="/pricing">Upgrade</Link>
+                          </>
+                        : 'Requires the Full CRM plan'
+                      : isOwner
+                        ? 'Included in your plan'
+                        : 'Owner-only'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="card">
+            <h2>Company</h2>
+            <p>{tenant?.name || '—'}</p>
+            <p className="muted small">
+              <StatusBadge active={Boolean(tenant?.isActive)} /> · {tenant?.status?.replace('_', ' ') || '—'}
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

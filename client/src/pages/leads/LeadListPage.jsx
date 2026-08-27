@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { leadsApi } from '../../api/leads';
 import { usersApi } from '../../api/users';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import Pagination from '../../components/Pagination';
+import { IconInbox } from '../../components/icons';
 import { formatDate } from '../../utils/format';
 import { LEAD_STATUS } from '../../utils/constants';
 import { useAuth } from '../../hooks/useAuth';
@@ -124,16 +125,20 @@ export default function LeadListPage() {
                 <th>Company</th>
                 <th>Contact</th>
                 <th>Source</th>
-                <th>Status</th>
+                <th className="nowrap">Status</th>
                 <th>Assigned</th>
-                <th>Created</th>
+                <th className="nowrap">Created</th>
               </tr>
             </thead>
             <tbody>
               {leads.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="muted">
-                    No leads found.
+                  <td colSpan={7} className="table-empty">
+                    <div className="table-empty-inner">
+                      <IconInbox size={26} />
+                      <p>{search || status || source ? 'No leads match these filters.' : 'No leads yet.'}</p>
+                      {!search && !status && !source && <Link to="/leads/new">Create your first lead</Link>}
+                    </div>
                   </td>
                 </tr>
               )}
@@ -149,11 +154,11 @@ export default function LeadListPage() {
                     <span className="muted small">{lead.phone || ''}</span>
                   </td>
                   <td>{lead.source || '—'}</td>
-                  <td>
+                  <td className="nowrap">
                     <span className="badge">{lead.status}</span>
                   </td>
                   <td>{assigneeLabel(lead)}</td>
-                  <td>{formatDate(lead.createdAt)}</td>
+                  <td className="nowrap">{formatDate(lead.createdAt)}</td>
                 </tr>
               ))}
             </tbody>
@@ -162,6 +167,13 @@ export default function LeadListPage() {
           <Pagination pagination={pagination} onPageChange={setPage} />
         </>
       )}
+
+      {/* The "new" / ":id" child routes render their drawer content here,
+          overlaying this page (which stays mounted underneath — see
+          App.jsx). `refreshLeads` lets a successful create/edit/delete in
+          the drawer refresh this list without this page having to poll or
+          re-fetch on every drawer open/close. */}
+      <Outlet context={{ refreshLeads: load }} />
     </div>
   );
 }

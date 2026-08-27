@@ -4,6 +4,7 @@ import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import Pagination from '../../components/Pagination';
 import StatusBadge from '../../components/StatusBadge';
+import { IconInbox } from '../../components/icons';
 import { formatDate, formatMoney } from '../../utils/format';
 
 export default function AdminTenantsPage() {
@@ -75,15 +76,25 @@ export default function AdminTenantsPage() {
             <thead>
               <tr>
                 <th>Company</th>
-                <th>Status</th>
-                <th>Active</th>
+                <th className="nowrap">Status</th>
+                <th className="nowrap">Active</th>
                 <th>Plan</th>
-                <th>Subscription</th>
-                <th>Created</th>
-                <th>Actions</th>
+                <th className="nowrap">Subscription</th>
+                <th className="nowrap">Created</th>
+                <th className="nowrap">Actions</th>
               </tr>
             </thead>
             <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="table-empty">
+                    <div className="table-empty-inner">
+                      <IconInbox size={26} />
+                      <p>No tenants yet.</p>
+                    </div>
+                  </td>
+                </tr>
+              )}
               {rows.map((row) => (
                 <Fragment key={row.tenant._id}>
                   <tr>
@@ -92,14 +103,14 @@ export default function AdminTenantsPage() {
                         {row.tenant.name}
                       </button>
                     </td>
-                    <td>{row.tenant.status}</td>
-                    <td>
+                    <td className="nowrap">{row.tenant.status}</td>
+                    <td className="nowrap">
                       <StatusBadge active={row.tenant.isActive} />
                     </td>
                     <td>{row.plan?.name || '—'}</td>
-                    <td>{row.subscription?.status || '—'}</td>
-                    <td>{formatDate(row.tenant.createdAt)}</td>
-                    <td>
+                    <td className="nowrap">{row.subscription?.status || '—'}</td>
+                    <td className="nowrap">{formatDate(row.tenant.createdAt)}</td>
+                    <td className="nowrap">
                       <button type="button" className="link-button" onClick={() => toggleTenantActive(row)}>
                         {row.tenant.isActive ? 'Deactivate' : 'Activate'}
                       </button>
@@ -123,18 +134,18 @@ export default function AdminTenantsPage() {
                                 <thead>
                                   <tr>
                                     <th>Order</th>
-                                    <th>Amount</th>
-                                    <th>Status</th>
-                                    <th>Created</th>
+                                    <th className="nowrap">Amount</th>
+                                    <th className="nowrap">Status</th>
+                                    <th className="nowrap">Created</th>
                                   </tr>
                                 </thead>
                                 <tbody>
                                   {detail.payments.map((p) => (
                                     <tr key={p._id}>
                                       <td>{p.razorpayOrderId}</td>
-                                      <td>{formatMoney(p.amount, p.currency)}</td>
-                                      <td>{p.status}</td>
-                                      <td>{formatDate(p.createdAt)}</td>
+                                      <td className="nowrap numeric">{formatMoney(p.amount, p.currency)}</td>
+                                      <td className="nowrap">{p.status}</td>
+                                      <td className="nowrap">{formatDate(p.createdAt)}</td>
                                     </tr>
                                   ))}
                                 </tbody>

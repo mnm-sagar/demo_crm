@@ -42,17 +42,24 @@ export default function App() {
           <Route element={<AppLayout />}>
             <Route path="/dashboard" element={<DashboardPage />} />
 
+            {/* Nested under /leads (Part C): LeadListPage renders an
+                <Outlet/> that "new"/":id" render into as a side drawer
+                overlaying the still-mounted list, instead of replacing the
+                whole page. Closing the drawer navigates back to the bare
+                /leads URL. */}
             <Route element={<FeatureRoute feature={FEATURES.LEAD_MANAGEMENT} />}>
-              <Route path="/leads" element={<LeadListPage />} />
-              <Route path="/leads/new" element={<LeadNewPage />} />
-              <Route path="/leads/:id" element={<LeadDetailPage />} />
+              <Route path="/leads" element={<LeadListPage />}>
+                <Route path="new" element={<LeadNewPage />} />
+                <Route path=":id" element={<LeadDetailPage />} />
+              </Route>
             </Route>
 
             <Route element={<RoleRoute roles={[ROLES.TENANT_OWNER]} />}>
               <Route element={<FeatureRoute feature={FEATURES.USER_MANAGEMENT} />}>
-                <Route path="/users" element={<UserListPage />} />
-                <Route path="/users/new" element={<UserNewPage />} />
-                <Route path="/users/:id" element={<UserDetailPage />} />
+                <Route path="/users" element={<UserListPage />}>
+                  <Route path="new" element={<UserNewPage />} />
+                  <Route path=":id" element={<UserDetailPage />} />
+                </Route>
               </Route>
             </Route>
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { adminApi } from '../../api/admin';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
+import { IconInbox, IconPayments } from '../../components/icons';
 import { formatDateTime, formatMoney } from '../../utils/format';
 
 // Read-only, per-tenant payment view. There is no global "all payments"
@@ -64,23 +65,33 @@ export default function AdminPaymentsPage() {
       <ErrorBanner error={detailError} />
       {detailLoading && <Spinner />}
 
+      {!selectedId && !tenantsLoading && !tenantsError && (
+        <div className="table-empty-inner" style={{ padding: 'var(--space-7) 0' }}>
+          <IconPayments size={26} />
+          <p className="muted">Select a tenant above to view its payment history.</p>
+        </div>
+      )}
+
       {payments && (
         <table className="data-table">
           <thead>
             <tr>
               <th>Order ID</th>
               <th>Payment ID</th>
-              <th>Amount</th>
-              <th>Status</th>
-              <th>Created</th>
-              <th>Verified</th>
+              <th className="nowrap">Amount</th>
+              <th className="nowrap">Status</th>
+              <th className="nowrap">Created</th>
+              <th className="nowrap">Verified</th>
             </tr>
           </thead>
           <tbody>
             {payments.length === 0 && (
               <tr>
-                <td colSpan={6} className="muted">
-                  No payments for this tenant yet.
+                <td colSpan={6} className="table-empty">
+                  <div className="table-empty-inner">
+                    <IconInbox size={26} />
+                    <p>No payments for this tenant yet.</p>
+                  </div>
                 </td>
               </tr>
             )}
@@ -88,10 +99,16 @@ export default function AdminPaymentsPage() {
               <tr key={p._id}>
                 <td>{p.razorpayOrderId}</td>
                 <td>{p.razorpayPaymentId || '—'}</td>
-                <td>{formatMoney(p.amount, p.currency)}</td>
-                <td>{p.status}</td>
-                <td>{formatDateTime(p.createdAt)}</td>
-                <td>{formatDateTime(p.verifiedAt)}</td>
+                <td className="nowrap numeric">{formatMoney(p.amount, p.currency)}</td>
+                <td className="nowrap">
+                  <span
+                    className={`badge ${p.status === 'VERIFIED' ? 'badge-active' : p.status === 'FAILED' ? 'badge-inactive' : ''}`}
+                  >
+                    {p.status}
+                  </span>
+                </td>
+                <td className="nowrap">{formatDateTime(p.createdAt)}</td>
+                <td className="nowrap">{formatDateTime(p.verifiedAt)}</td>
               </tr>
             ))}
           </tbody>

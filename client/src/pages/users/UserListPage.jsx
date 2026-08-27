@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Outlet } from 'react-router-dom';
 import { usersApi } from '../../api/users';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import Pagination from '../../components/Pagination';
 import StatusBadge from '../../components/StatusBadge';
+import { IconInbox } from '../../components/icons';
 import { formatDate } from '../../utils/format';
 import { ROLES } from '../../utils/constants';
 
@@ -72,13 +73,24 @@ export default function UserListPage() {
               <tr>
                 <th>Name</th>
                 <th>Email</th>
-                <th>Role</th>
-                <th>Status</th>
-                <th>Created</th>
-                <th>Actions</th>
+                <th className="nowrap">Role</th>
+                <th className="nowrap">Status</th>
+                <th className="nowrap">Created</th>
+                <th className="nowrap">Actions</th>
               </tr>
             </thead>
             <tbody>
+              {users.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="table-empty">
+                    <div className="table-empty-inner">
+                      <IconInbox size={26} />
+                      <p>No users yet.</p>
+                      <Link to="/users/new">Create your first user</Link>
+                    </div>
+                  </td>
+                </tr>
+              )}
               {users.map((u) => {
                 const isOwner = u.role === ROLES.TENANT_OWNER;
                 return (
@@ -87,12 +99,12 @@ export default function UserListPage() {
                       <Link to={`/users/${u._id}`}>{u.name}</Link>
                     </td>
                     <td>{u.email}</td>
-                    <td>{u.role.replace('_', ' ')}</td>
-                    <td>
+                    <td className="nowrap">{u.role.replace('_', ' ')}</td>
+                    <td className="nowrap">
                       <StatusBadge active={u.isActive} />
                     </td>
-                    <td>{formatDate(u.createdAt)}</td>
-                    <td>
+                    <td className="nowrap">{formatDate(u.createdAt)}</td>
+                    <td className="nowrap">
                       {isOwner ? (
                         <span className="muted small">Owner account</span>
                       ) : (
@@ -115,6 +127,9 @@ export default function UserListPage() {
           <Pagination pagination={pagination} onPageChange={setPage} />
         </>
       )}
+
+      {/* See LeadListPage's Outlet for the same nested-drawer pattern. */}
+      <Outlet context={{ refreshUsers: load }} />
     </div>
   );
 }

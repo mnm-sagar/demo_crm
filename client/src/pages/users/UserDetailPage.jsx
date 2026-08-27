@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { usersApi } from '../../api/users';
+import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import StatusBadge from '../../components/StatusBadge';
@@ -10,6 +11,7 @@ import { ROLES } from '../../utils/constants';
 export default function UserDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { refreshUsers } = useOutletContext() ?? {};
 
   const [targetUser, setTargetUser] = useState(null);
   const [form, setForm] = useState({ name: '', email: '' });
@@ -18,6 +20,10 @@ export default function UserDetailPage() {
   const [saveError, setSaveError] = useState(null);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState(null);
+
+  function handleClose() {
+    navigate('/users');
+  }
 
   function load() {
     setLoading(true);
@@ -47,6 +53,7 @@ export default function UserDetailPage() {
     try {
       const data = await usersApi.update(id, form);
       setTargetUser(data.user);
+      refreshUsers?.();
     } catch (err) {
       // Backend also enforces this (403 CANNOT_MODIFY_OWNER) — the owner
       // row's form is hidden in the UI, but this stays as defense in depth.
@@ -61,6 +68,7 @@ export default function UserDetailPage() {
     try {
       const data = await usersApi.updateStatus(id, !targetUser.isActive);
       setTargetUser(data.user);
+      refreshUsers?.();
     } catch (err) {
       setActionError(err);
     }
@@ -71,32 +79,36 @@ export default function UserDetailPage() {
     setActionError(null);
     try {
       await usersApi.remove(id);
+      refreshUsers?.();
       navigate('/users', { replace: true });
     } catch (err) {
       setActionError(err);
     }
   }
 
-  if (loading) return <Spinner />;
+  if (loading) {
+    return (
+      <Drawer title="User" onClose={handleClose}>
+        <Spinner />
+      </Drawer>
+    );
+  }
   if (error) {
     return (
-      <div className="page-narrow">
+      <Drawer title="User" onClose={handleClose}>
         <ErrorBanner error={error} onRetry={load} />
-      </div>
+      </Drawer>
     );
   }
   if (!targetUser) return null;
 
   return (
-    <div className="page-narrow">
-      <div className="page-header">
-        <h1>{targetUser.name}</h1>
-        <StatusBadge active={targetUser.isActive} />
-      </div>
-      <p className="muted small">
-        {targetUser.role.replace('_', ' ')} · Created {formatDateTime(targetUser.createdAt)}
-      </p>
-
+    <Drawer
+      title={targetUser.name}
+      subtitle={`${targetUser.role.replace('_', ' ')} · Created ${formatDateTime(targetUser.createdAt)}`}
+      onClose={handleClose}
+      headerActions={<StatusBadge active={targetUser.isActive} />}
+    >
       <ErrorBanner error={actionError} />
 
       {isOwner ? (
@@ -136,6 +148,6 @@ export default function UserDetailPage() {
           </div>
         </>
       )}
-    </div>
+    </Drawer>
   );
 }

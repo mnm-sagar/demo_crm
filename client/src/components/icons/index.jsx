@@ -194,3 +194,25 @@ export function IconInbox(props) {
     </Icon>
   );
 }
+
+// Drawer close control (Part C) — small enough at typical sizes that a
+// stroke-based X reads more cleanly than reusing IconLock/IconCheck shapes.
+export function IconX(props) {
+  return (
+    <Icon {...props}>
+      <path d="M6 6l12 12M18 6 6 18" />
+    </Icon>
+  );
+}
+
+// Subscription expiry tile (Dashboard Part A).
+export function IconCalendar(props) {
+  return (
+    <Icon {...props}>
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2" />
+      <path d="M3.5 9.5h17" />
+      <path d="M8 3v4M16 3v4" />
+      <path d="M7.5 13h2M11 13h2M14.5 13h2M7.5 16.5h2M11 16.5h2" />
+    </Icon>
+  );
+}

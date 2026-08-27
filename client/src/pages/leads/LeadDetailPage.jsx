@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { leadsApi } from '../../api/leads';
 import { usersApi } from '../../api/users';
+import Drawer from '../../components/Drawer';
 import ErrorBanner from '../../components/ErrorBanner';
 import Spinner from '../../components/Spinner';
 import { formatDateTime } from '../../utils/format';
@@ -14,6 +15,7 @@ export default function LeadDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { refreshLeads } = useOutletContext() ?? {};
 
   const [lead, setLead] = useState(null);
   const [form, setForm] = useState(null);
@@ -26,6 +28,10 @@ export default function LeadDetailPage() {
   const [statusError, setStatusError] = useState(null);
   const [assignError, setAssignError] = useState(null);
   const [deleteError, setDeleteError] = useState(null);
+
+  function handleClose() {
+    navigate('/leads');
+  }
 
   function load() {
     setLoading(true);
@@ -71,6 +77,7 @@ export default function LeadDetailPage() {
       const data = await leadsApi.update(id, payload);
       setLead(data.lead);
       setForm(pickEditable(data.lead));
+      refreshLeads?.();
     } catch (err) {
       setSaveError(err);
     } finally {
@@ -86,6 +93,7 @@ export default function LeadDetailPage() {
     try {
       const data = await leadsApi.changeStatus(id, status);
       setLead(data.lead);
+      refreshLeads?.();
     } catch (err) {
       setLead((prev) => ({ ...prev, status: previous }));
       setStatusError(err);
@@ -101,6 +109,7 @@ export default function LeadDetailPage() {
     try {
       const data = await leadsApi.assign(id, assignedUserId);
       setLead(data.lead);
+      refreshLeads?.();
     } catch (err) {
       setLead((prev) => ({ ...prev, assignedUserId: previous }));
       setAssignError(err);
@@ -112,34 +121,41 @@ export default function LeadDetailPage() {
     setDeleteError(null);
     try {
       await leadsApi.remove(id);
+      refreshLeads?.();
       navigate('/leads', { replace: true });
     } catch (err) {
       setDeleteError(err);
     }
   }
 
-  if (loading) return <Spinner />;
+  if (loading) {
+    return (
+      <Drawer title="Lead" onClose={handleClose}>
+        <Spinner />
+      </Drawer>
+    );
+  }
   if (error) {
     return (
-      <div className="page-narrow">
+      <Drawer title="Lead" onClose={handleClose}>
         <ErrorBanner error={error} onRetry={load} />
-      </div>
+      </Drawer>
     );
   }
   if (!lead) return null;
 
   return (
-    <div className="page-narrow">
-      <div className="page-header">
-        <h1>{lead.name}</h1>
+    <Drawer
+      title={lead.name}
+      subtitle={`Created ${formatDateTime(lead.createdAt)} · Updated ${formatDateTime(lead.updatedAt)}`}
+      onClose={handleClose}
+      headerActions={
         <button type="button" className="danger" onClick={handleDelete}>
           Delete
         </button>
-      </div>
+      }
+    >
       <ErrorBanner error={deleteError} />
-      <p className="muted small">
-        Created {formatDateTime(lead.createdAt)} · Updated {formatDateTime(lead.updatedAt)}
-      </p>
 
       <div className="card">
         <h2>Status & assignment</h2>
@@ -209,6 +225,6 @@ export default function LeadDetailPage() {
           </button>
         </div>
       </form>
-    </div>
+    </Drawer>
   );
 }
